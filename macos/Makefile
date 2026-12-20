@@ -18,13 +18,13 @@ release: build/RingBar
 
 build/RingBar: $(APP_SRCS) src/*.h
 	@mkdir -p build
-	$(CC) $(CFLAGS_COMMON) -Oz -flto=thin -fvisibility=hidden -Wl,-dead_strip $(APP_SRCS) $(APP_FRAMEWORKS) -o build/RingBar
+	$(CC) $(CFLAGS_COMMON) -Oz -flto -fvisibility=hidden -Wl,-dead_strip $(APP_SRCS) $(APP_FRAMEWORKS) -o build/RingBar
 	strip -x build/RingBar
 
 universal: $(APP_SRCS) src/*.h
 	@mkdir -p build
-	$(CC) $(CFLAGS_COMMON) -arch arm64 -Oz -flto=thin -fvisibility=hidden -Wl,-dead_strip $(APP_SRCS) $(APP_FRAMEWORKS) -o build/RingBar-arm64
-	$(CC) $(CFLAGS_COMMON) -arch x86_64 -Oz -flto=thin -fvisibility=hidden -Wl,-dead_strip $(APP_SRCS) $(APP_FRAMEWORKS) -o build/RingBar-x86_64
+	$(CC) $(CFLAGS_COMMON) -arch arm64 -Oz -flto -fvisibility=hidden -Wl,-dead_strip $(APP_SRCS) $(APP_FRAMEWORKS) -o build/RingBar-arm64
+	$(CC) $(CFLAGS_COMMON) -arch x86_64 -Oz -flto -fvisibility=hidden -Wl,-dead_strip $(APP_SRCS) $(APP_FRAMEWORKS) -o build/RingBar-x86_64
 	lipo -create build/RingBar-arm64 build/RingBar-x86_64 -output build/RingBar
 	strip -x build/RingBar
 	rm -f build/RingBar-arm64 build/RingBar-x86_64
