@@ -1,0 +1,27 @@
+name: Feature Request
+description: Suggest an improvement that fits RingBar's lightweight, notify-only design
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Keep in mind RingBar's core scope: **notify-only**, strictly local (encrypted Wi-Fi + Bluetooth LE), Pure Objective-C + C on macOS, Pure Java on Android, and zero third-party dependencies.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: What workflow or pain point would this improve?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe the behavior you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Resource or Privacy Impact (Optional)
+      description: Any notes on RAM, idle CPU, permissions, or protocol compatibility.

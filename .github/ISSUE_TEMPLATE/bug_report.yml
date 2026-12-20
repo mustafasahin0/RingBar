@@ -1,0 +1,64 @@
+name: Bug Report
+description: Report a crash, pairing failure, missing alert, or resource regression in RingBar
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! For security vulnerabilities, please use [GitHub Security Advisories](https://github.com/mustafasahin0/RingBar/security/advisories/new) instead of a public issue.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Affected Platform
+      options:
+        - macOS
+        - Android
+        - Both (macOS + Android)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: RingBar Version(s)
+      placeholder: "e.g. macOS 1.2.0 / Android 1.2.0"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS Version & Device
+      placeholder: "e.g. macOS 15.3 (Apple Silicon) + Pixel 10 Pro XL (Android 15)"
+    validations:
+      required: true
+  - type: dropdown
+    id: transport
+    attributes:
+      label: Transport
+      options:
+        - Local Wi-Fi
+        - Bluetooth LE
+        - Both / Unsure
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug clearly.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What did you expect to happen instead?
