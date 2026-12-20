@@ -509,7 +509,7 @@
         See who is calling your Android phone in a non-intrusive floating macOS HUD and mirror app notifications natively over encrypted Local Wi-Fi with automatic Bluetooth LE fallback.
       </p>
       <div class="cta-row">
-        <a class="btn btn-primary" href="https://github.com/mustafasahin0/RingBar/releases/latest">Download macOS (.dmg · 152 KB)</a>
+        <a class="btn btn-primary" href="https://github.com/mustafasahin0/RingBar/releases/latest">Download macOS (.dmg · 153 KB)</a>
         <a class="btn" href="https://github.com/mustafasahin0/RingBar/releases/latest">Download Android (.apk · 38 KB)</a>
       </div>
       <div class="cta-meta">macOS 13+ (Apple Silicon &amp; Intel) · Android 8.0+ · Zero cloud servers · Zero accounts</div>
@@ -519,19 +519,19 @@
       <div class="mac-menubar">
         <span><strong>RingBar</strong> &nbsp; File &nbsp; Edit &nbsp; View</span>
         <div class="mac-menubar-right">
-          <span class="mb-icon" id="mb-status">● Pixel · Wi-Fi</span>
+          <span class="mb-icon" id="mb-status" title="RingBar menu bar icon">📞</span>
           <span>10:42 PM</span>
         </div>
       </div>
       <div class="demo-stage">
         <div class="demo-top-row">
           <div class="demo-controls">
-            <div class="demo-label">Interactive Preview</div>
+            <div class="demo-label">Simulate Android Phone Events</div>
             <div class="demo-btns">
-              <button class="sim-btn" id="btn-call-wifi">📞 Incoming Call (Wi-Fi)</button>
-              <button class="sim-btn" id="btn-call-ble">🔵 Incoming Call (Bluetooth)</button>
-              <button class="sim-btn" id="btn-call-end">✓ Answer / End Call</button>
-              <button class="sim-btn" id="btn-notif">💬 Mirror App Alert</button>
+              <button class="sim-btn" id="btn-call-wifi">📞 Phone Ringing (Wi-Fi)</button>
+              <button class="sim-btn" id="btn-call-ble">🔵 Phone Ringing (Bluetooth)</button>
+              <button class="sim-btn" id="btn-call-end">📱 Answered / Ended on Phone</button>
+              <button class="sim-btn" id="btn-notif">💬 App Notification on Phone</button>
             </div>
           </div>
 
@@ -558,7 +558,7 @@
 
         <div class="demo-foot">
           <span>🔒 P-256 ECDH · HKDF-SHA256 · AES-256-CTR + HMAC-SHA256</span>
-          <span>Never steals focus · Auto-dismisses on answer</span>
+          <span>Notify-only HUD · Never steals focus · Auto-dismisses when answered on phone</span>
         </div>
       </div>
     </section>
@@ -570,7 +570,7 @@
       </div>
       <div class="stat-card">
         <div class="stat-val">0.0%</div>
-        <div class="stat-lbl">Idle CPU (Mac &amp; Android)</div>
+        <div class="stat-lbl">macOS Idle CPU</div>
       </div>
       <div class="stat-card">
         <div class="stat-val">38 KB</div>
@@ -587,7 +587,7 @@
       <div class="features">
         <div class="feat">
           <h3>Floating Live Call HUD</h3>
-          <p>Non-activating <code>NSPanel</code> stays visible over fullscreen apps without stealing keyboard focus, resolves your Android Contact name, and frees its memory completely the moment you answer or decline.</p>
+          <p>Read-only, non-activating <code>NSPanel</code> stays visible over fullscreen apps without stealing keyboard focus, resolves your Android Contact name, and frees its memory the moment you answer, decline, or miss the call on your phone.</p>
         </div>
         <div class="feat">
           <h3>Native macOS Notifications</h3>
@@ -611,14 +611,14 @@
           <div class="step-num">1</div>
           <div class="step-body">
             <h4>Install RingBar on macOS</h4>
-            <p>Download <code>RingBar-1.0.0-universal.dmg</code> from GitHub Releases, drag <code>RingBar.app</code> into <code>/Applications</code>, launch it, and allow Notifications (Banners), Local Network, and Bluetooth.</p>
+            <p>Download <code>RingBar-1.0.0-universal.dmg</code> (153 KB) from GitHub Releases, drag <code>RingBar.app</code> into <code>/Applications</code>, and launch it (ad-hoc signed open-source build — approve once via <strong>System Settings → Privacy &amp; Security → Open Anyway</strong> if prompted). Enable <strong>Allow Notifications (Banners)</strong> in System Settings, plus Local Network &amp; Bluetooth.</p>
           </div>
         </div>
         <div class="step-item">
           <div class="step-num">2</div>
           <div class="step-body">
             <h4>Install the 38 KB APK on Android</h4>
-            <p>Install <code>RingBar-1.0.0.apk</code> and tap through the 5-item Setup Checklist (Notification Access, Phone &amp; Call Log, Contacts, Bluetooth, and Unrestricted Battery).</p>
+            <p>Install <code>RingBar-1.0.0.apk</code> and tap through the 5-item Setup Checklist (Notification Access, Phone &amp; Call Log, Contacts, Bluetooth, and Unrestricted Battery). On Android 13+, tap <strong>App Info → ⋮ → Allow restricted settings</strong> first if Notification Access is grayed out. <em>(Android 15+ hides 2FA/OTP bodies by default; normal messages show in full.)</em></p>
           </div>
         </div>
         <div class="step-item">
@@ -663,19 +663,22 @@
       hudName.textContent = 'Alice Smith';
       hudSub.textContent = '+1 (555) 019-2834 · Incoming (Wi-Fi)';
       hud.classList.remove('hidden');
-      mbStatus.textContent = '📞 Incoming · Wi-Fi';
+      mbStatus.textContent = '📞';
+      mbStatus.style.background = 'rgba(34, 201, 118, 0.28)';
     });
 
     document.getElementById('btn-call-ble').addEventListener('click', () => {
       hudName.textContent = 'Mom';
       hudSub.textContent = '+1 (555) 839-1024 · Incoming (Bluetooth)';
       hud.classList.remove('hidden');
-      mbStatus.textContent = '📞 Incoming · Bluetooth';
+      mbStatus.textContent = '📞';
+      mbStatus.style.background = 'rgba(34, 201, 118, 0.28)';
     });
 
     const hideCall = () => {
       hud.classList.add('hidden');
-      mbStatus.textContent = '● Pixel · Wi-Fi';
+      mbStatus.textContent = '📞';
+      mbStatus.style.background = 'rgba(255, 255, 255, 0.08)';
     };
     document.getElementById('btn-call-end').addEventListener('click', hideCall);
     document.getElementById('hud-close').addEventListener('click', hideCall);

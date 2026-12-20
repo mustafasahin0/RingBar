@@ -6,15 +6,15 @@ RingBar is created by Mustafa Sahin (`mustafasahin0`) for people who want instan
 
 ## Measured Resource Benchmarks (v1.0.0)
 
-- **macOS Physical Memory (`footprint`)**: 8.5 MB at idle
-- **macOS CPU Usage**: 0.0% at idle
-- **macOS App Size**: 351 KB Universal `arm64` + `x86_64` binary (152 KB compressed `.dmg` installer)
+- **macOS Physical Memory (`footprint`)**: 8.5 MB at idle (measured via `vmmap -summary`)
+- **macOS CPU Usage**: 0.0% at idle (measured via `ps`)
+- **macOS App Size**: 158 KB single-arch `arm64` / 401 KB Universal `arm64` + `x86_64` binary in GitHub CI (**153 KB** compressed `.dmg` installer)
 - **Android APK Size**: 38 KB signed release `.apk` (Pure Java + Android Framework APIs + R8 full mode; zero Kotlin stdlib, zero AndroidX/Compose)
-- **Android Background Overhead**: ~0.0% idle CPU, zero polling loops, zero persistent foreground service, zero always-on BLE scanning
+- **Android Background Design**: Event-driven only — zero polling loops, zero persistent foreground service, zero always-on BLE scanning (Android RAM stays near the OS ART/Zygote baseline)
 
 ## Core Features
 
-- **Live Floating Incoming Call Banner on macOS**: Non-activating `NSPanel` HUD (`NSVisualEffectView`) appears over regular and fullscreen windows without stealing keyboard focus, showing resolved Contact name, phone number, transport badge (`Wi-Fi` or `Bluetooth`), optional ring chime, and instant auto-dismiss when answered, ended, or missed.
+- **Live Floating Incoming Call Banner on macOS (Read-Only)**: Non-activating `NSPanel` HUD (`NSVisualEffectView`) appears over regular and fullscreen windows without stealing keyboard focus, showing resolved Contact name, phone number, transport badge (`Wi-Fi` or `Bluetooth`), optional ring chime, and instant auto-dismiss when answered, ended, or missed on your Android phone. Calls are answered or declined on the phone (v1 is notification-only, with a local Dismiss `×` button to hide the Mac banner).
 - **Native macOS Notification Center Alerts**: Android app notifications appear in macOS Notification Center grouped per app, with smart filtering of ongoing/silent system clutter and automatic removal on macOS when dismissed on Android.
 - **Local Wi-Fi Primary + Automatic Bluetooth LE Fallback**: Uses Bonjour/mDNS (`_ringbar._tcp`) + short-lived on-demand TCP sockets on the same Wi-Fi, automatically falling back to Bluetooth LE GATT when the phone is on cellular or isolated Wi-Fi.
 - **End-to-End Local Encryption**: Ephemeral P-256 ECDH + RFC 5869 HKDF-SHA256 + 6-digit SAS pairing confirmation + Encrypt-then-MAC (`AES-256-CTR` + 128-bit `HMAC-SHA256`), replay window check, and failover deduplication. Zero cloud servers or accounts.

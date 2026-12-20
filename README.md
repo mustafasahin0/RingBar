@@ -15,14 +15,14 @@ An ultra-lightweight, privacy-first **macOS + Android** companion app that notif
 
 | Platform | Implementation | Build Size | Idle RAM | Idle CPU |
 | :--- | :--- | :--- | :--- | :--- |
-| **macOS** (`RingBar.app`) | **Pure Objective-C + C** (zero Swift runtime, zero third-party libs, lazy UI teardown) | **~160 KB** arm64 / **351 KB** Universal (**152 KB** `.dmg`) | **8.5 MB** physical footprint | **0.0%** |
-| **Android** (`RingBar.apk`) | **Pure Java + Android Framework** (zero Kotlin stdlib, zero AndroidX/Compose, R8 full-mode) | **38 KB** signed release `.apk` | OS baseline (~10–18 MB PSS) | **0.0%** |
+| **macOS** (`RingBar.app`) | **Pure Objective-C + C** (zero Swift runtime, zero third-party libs, lazy UI teardown) | **158 KB** arm64 / **401 KB** CI Universal (**153 KB** `.dmg`) | **8.5 MB** physical footprint (measured) | **0.0%** (measured) |
+| **Android** (`RingBar.apk`) | **Pure Java + Android Framework** (zero Kotlin stdlib, zero AndroidX/Compose, R8 full-mode) | **38 KB** signed release `.apk` | OS baseline (~10–18 MB PSS est., zero bitmaps/DB) | Event-driven (no idle polling) |
 
 ---
 
 ## Key Features
 
-- **Live Incoming Call Banner on macOS**: Displays a floating non-activating HUD banner (won't steal keyboard focus or interrupt fullscreen apps) with caller name (resolved from Android Contacts), phone number, transport badge (`Wi-Fi` / `Bluetooth`), optional ring chime, and automatic dismissal when answered, ended, or missed.
+- **Live Incoming Call Banner on macOS (Notify-Only)**: Displays a floating non-activating HUD banner (won't steal keyboard focus or interrupt fullscreen apps) with caller name (resolved from Android Contacts), phone number, transport badge (`Wi-Fi` / `Bluetooth`), optional ring chime, and automatic dismissal the moment you answer, end, or miss the call on your phone. *(Calls are answered or declined on your phone; macOS includes a local `×` button to hide the banner.)*
 - **App Notification Mirroring**: Forwards Android app notifications to native macOS Notification Center (grouped per app), filters ongoing/silent clutter, and automatically removes them on macOS when dismissed on Android.
 - **Encrypted Local Wi-Fi + Automatic Bluetooth LE Fallback**:
   - Primary: Local Wi-Fi via Bonjour/mDNS (`_ringbar._tcp`) + short-lived on-demand TCP sockets.
