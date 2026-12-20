@@ -43,7 +43,12 @@
         _statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
         _menu = [[NSMenu alloc] initWithTitle:@"RingBar"];
         _menu.delegate = self;
-        _statusItem.menu = _menu;
+        NSStatusBarButton *btn = _statusItem.button;
+        if (btn) {
+            btn.target = self;
+            btn.action = @selector(handleStatusItemClick:);
+            [btn sendActionOn:(NSEventMaskLeftMouseDown | NSEventMaskRightMouseUp)];
+        }
         [self syncPauseExpiryTimer];
         [self refreshIcon];
     }
@@ -144,17 +149,39 @@
     _cachedIconRinging = ringing;
     _cachedIconPaused = paused;
 
-    NSString *desc = @"RingBar";
+    NSString *desc = @"RingBar (⌥-Click to pause)";
     if (ringing) {
         desc = @"RingBar — Incoming Call";
     } else if (paused) {
-        desc = @"RingBar — Alerts Paused";
+        desc = @"RingBar — Alerts Paused (⌥-Click to resume)";
     }
 
     NSImage *img = [self ringBarLogoImageForRinging:ringing paused:paused];
     img.accessibilityDescription = desc;
     btn.image = img;
     btn.toolTip = desc;
+}
+
+- (void)handleStatusItemClick:(id)sender {
+    (void)sender;
+    NSEvent *ev = [NSApp currentEvent];
+    BOOL isRightClick = (ev.type == NSEventTypeRightMouseUp || ev.type == NSEventTypeRightMouseDown);
+    BOOL isOptionClick = ((ev.modifierFlags & NSEventModifierFlagOption) != 0);
+    if (isRightClick || isOptionClick) {
+        int64_t nowMs = [RBProtocol currentTimeMillis];
+        [_router.store clearExpiredPauseAtMs:nowMs];
+        if ([_router.store isAlertsPausedAtMs:nowMs]) {
+            [_router.store resumeAlerts];
+        } else {
+            _router.store.dndEnabled = YES;
+        }
+        [self syncPauseExpiryTimer];
+        [self refreshIcon];
+        return;
+    }
+
+    _statusItem.menu = _menu;
+    [_statusItem.button performClick:nil];
 }
 
 - (NSString *)relativeTimeStringFromDate:(NSDate *)date {
@@ -245,17 +272,14 @@
             RBEvent *ev = history[i];
             if (ev.type != RBEventTypeNotification || ev.notifAction != RBNotifActionPosted) continue;
             if ((nowMs - ev.timestampMs) > 300000LL) continue;
-            NSString *combined = (ev.title.length > 0 && ev.text.length > 0)
-                ? [NSString stringWithFormat:@"%@ %@", ev.title, ev.text]
-                : (ev.text.length > 0 ? ev.text : ev.title);
-            NSString *code = [RBProtocol extractVerificationCodeFromText:combined];
+            NSString *code = ev.verificationCode;
             if (code.length > 0) {
                 [menu addItem:[NSMenuItem separatorItem]];
                 NSString *app = ev.appName.length > 0 ? ev.appName : @"Android";
                 NSString *codeTitle = [NSString stringWithFormat:@"Copy Code: %@ (%@)",
                                        code, [self truncate:app maxLen:18]];
                 NSMenuItem *codeItem = [[NSMenuItem alloc] initWithTitle:codeTitle
-                                                                  action:@selector(handleCopyHistoryItem:)
+                                                                  action:@selector(handleCopySensitiveItem:)
                                                            keyEquivalent:@""];
                 codeItem.target = self;
                 codeItem.representedObject = code;
@@ -276,13 +300,16 @@
             RBEvent *ev = history[i];
             NSString *line = nil;
             NSString *copyPayload = nil;
+            BOOL isSensitiveCopy = NO;
             if (ev.type == RBEventTypeCall) {
                 NSString *prefix = (ev.callState == RBCallStateMissed) ? @"Missed Call: " : @"Call: ";
                 if (hidePreviews) {
                     line = [prefix stringByAppendingString:@"(hidden)"];
                 } else {
                     line = [prefix stringByAppendingString:[ev displayCallerLabel]];
-                    copyPayload = (ev.callerNumber.length > 0) ? ev.callerNumber : [ev displayCallerLabel];
+                    copyPayload = [RBProtocol isCopyablePhoneNumber:ev.callerNumber]
+                        ? ev.callerNumber
+                        : [ev displayCallerLabel];
                 }
             } else {
                 NSString *app = ev.appName.length > 0 ? ev.appName : @"Android";
@@ -294,15 +321,18 @@
                         body = [NSString stringWithFormat:@"%@ — %@", ev.title, ev.text];
                     }
                     line = [NSString stringWithFormat:@"%@: %@", app, body];
-                    NSString *combined = (ev.title.length > 0 && ev.text.length > 0)
-                        ? [NSString stringWithFormat:@"%@ %@", ev.title, ev.text]
-                        : (ev.text.length > 0 ? ev.text : ev.title);
-                    NSString *code = [RBProtocol extractVerificationCodeFromText:combined];
-                    copyPayload = (code.length > 0) ? code : body;
+                    NSString *code = ev.verificationCode;
+                    if (code.length > 0) {
+                        copyPayload = code;
+                        isSensitiveCopy = YES;
+                    } else {
+                        copyPayload = body;
+                    }
                 }
             }
+            SEL copySel = isSensitiveCopy ? @selector(handleCopySensitiveItem:) : @selector(handleCopyHistoryItem:);
             NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:[self truncate:line maxLen:48]
-                                                          action:(copyPayload.length > 0 ? @selector(handleCopyHistoryItem:) : nil)
+                                                          action:(copyPayload.length > 0 ? copySel : nil)
                                                    keyEquivalent:@""];
             if (copyPayload.length > 0) {
                 item.target = self;
@@ -322,24 +352,56 @@
 
     [menu addItem:[NSMenuItem separatorItem]];
 
-    NSMenuItem *dndItem = [[NSMenuItem alloc] initWithTitle:@"Pause Alerts (Do Not Disturb)"
+    BOOL isPaused = [store isAlertsPausedAtMs:nowMs];
+    if (isPaused) {
+        NSString *resumeTitle = @"Resume Alerts";
+        if (remPauseSec > 0) {
+            int64_t mins = MAX(1LL, (remPauseSec + 59LL) / 60LL);
+            resumeTitle = [NSString stringWithFormat:@"Paused (%lldm left) — Resume", mins];
+        } else {
+            resumeTitle = @"Paused (Do Not Disturb) — Resume";
+        }
+        NSMenuItem *resumeItem = [[NSMenuItem alloc] initWithTitle:resumeTitle
+                                                            action:@selector(handleResumeAlerts:)
+                                                     keyEquivalent:@""];
+        resumeItem.target = self;
+        resumeItem.state = NSControlStateValueOn;
+        [menu addItem:resumeItem];
+    }
+
+    NSMenuItem *pauseRootItem = [[NSMenuItem alloc] initWithTitle:@"Pause Alerts" action:nil keyEquivalent:@""];
+    NSMenu *pauseMenu = [[NSMenu alloc] initWithTitle:@"Pause Alerts"];
+
+    NSMenuItem *dndItem = [[NSMenuItem alloc] initWithTitle:@"Until Resumed (Do Not Disturb)"
                                                      action:@selector(handleToggleDnd:)
                                               keyEquivalent:@""];
     dndItem.target = self;
     dndItem.state = store.dndEnabled ? NSControlStateValueOn : NSControlStateValueOff;
-    [menu addItem:dndItem];
+    [pauseMenu addItem:dndItem];
 
-    NSString *hourPauseTitle = @"Pause for 1 Hour";
-    if (remPauseSec > 0) {
-        int64_t mins = MAX(1LL, (remPauseSec + 59LL) / 60LL);
-        hourPauseTitle = [NSString stringWithFormat:@"Paused (%lldm left) — Resume", mins];
-    }
-    NSMenuItem *hourPauseItem = [[NSMenuItem alloc] initWithTitle:hourPauseTitle
-                                                           action:@selector(handleToggleOneHourPause:)
-                                                    keyEquivalent:@""];
-    hourPauseItem.target = self;
-    hourPauseItem.state = (remPauseSec > 0) ? NSControlStateValueOn : NSControlStateValueOff;
-    [menu addItem:hourPauseItem];
+    NSMenuItem *pause30m = [[NSMenuItem alloc] initWithTitle:@"For 30 Minutes"
+                                                      action:@selector(handlePausePreset:)
+                                               keyEquivalent:@""];
+    pause30m.target = self;
+    pause30m.tag = 1800;
+    [pauseMenu addItem:pause30m];
+
+    NSMenuItem *pause1h = [[NSMenuItem alloc] initWithTitle:@"For 1 Hour"
+                                                     action:@selector(handlePausePreset:)
+                                              keyEquivalent:@""];
+    pause1h.target = self;
+    pause1h.tag = 3600;
+    [pauseMenu addItem:pause1h];
+
+    NSMenuItem *pause4h = [[NSMenuItem alloc] initWithTitle:@"For 4 Hours"
+                                                     action:@selector(handlePausePreset:)
+                                              keyEquivalent:@""];
+    pause4h.target = self;
+    pause4h.tag = 14400;
+    [pauseMenu addItem:pause4h];
+
+    pauseRootItem.submenu = pauseMenu;
+    [menu addItem:pauseRootItem];
 
     NSMenuItem *privacyItem = [[NSMenuItem alloc] initWithTitle:@"Hide Notification Previews"
                                                          action:@selector(handleToggleHidePreviews:)
@@ -347,6 +409,13 @@
     privacyItem.target = self;
     privacyItem.state = hidePreviews ? NSControlStateValueOn : NSControlStateValueOff;
     [menu addItem:privacyItem];
+
+    NSMenuItem *autoCopyOtpItem = [[NSMenuItem alloc] initWithTitle:@"Auto-Copy Verification Codes"
+                                                             action:@selector(handleToggleAutoCopyOtp:)
+                                                      keyEquivalent:@""];
+    autoCopyOtpItem.target = self;
+    autoCopyOtpItem.state = store.autoCopyOtpEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    [menu addItem:autoCopyOtpItem];
 
     NSMenuItem *soundRootItem = [[NSMenuItem alloc] initWithTitle:@"Sound & Alerts" action:nil keyEquivalent:@""];
     NSMenu *soundMenu = [[NSMenu alloc] initWithTitle:@"Sound & Alerts"];
@@ -460,8 +529,14 @@
 
 - (void)menuDidClose:(NSMenu *)menu {
     (void)menu;
+    _statusItem.menu = nil;
+    __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(250 * NSEC_PER_MSEC)),
                    dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) s = weakSelf;
+        if (s && s->_statusItem.menu == nil) {
+            [s->_menu removeAllItems];
+        }
         malloc_zone_pressure_relief(NULL, 0);
     });
 }
@@ -472,6 +547,13 @@
         NSPasteboard *pb = [NSPasteboard generalPasteboard];
         [pb clearContents];
         [pb setString:text forType:NSPasteboardTypeString];
+    }
+}
+
+- (void)handleCopySensitiveItem:(NSMenuItem *)sender {
+    NSString *text = [sender.representedObject isKindOfClass:[NSString class]] ? sender.representedObject : nil;
+    if (text.length > 0) {
+        [RBNotifier copySensitiveStringToPasteboard:text autoClearAfterSeconds:120.0];
     }
 }
 
@@ -492,14 +574,17 @@
     [self refreshIcon];
 }
 
-- (void)handleToggleOneHourPause:(id)sender {
+- (void)handleResumeAlerts:(id)sender {
     (void)sender;
-    int64_t nowMs = [RBProtocol currentTimeMillis];
-    if ([_router.store remainingPauseSecondsAtMs:nowMs] > 0) {
-        [_router.store resumeAlerts];
-    } else {
-        [_router.store pauseForSeconds:3600 fromMs:nowMs];
-    }
+    [_router.store resumeAlerts];
+    [self syncPauseExpiryTimer];
+    [self refreshIcon];
+}
+
+- (void)handlePausePreset:(NSMenuItem *)sender {
+    int64_t seconds = (int64_t)sender.tag;
+    if (seconds <= 0) return;
+    [_router.store pauseForSeconds:seconds fromMs:[RBProtocol currentTimeMillis]];
     [self syncPauseExpiryTimer];
     [self refreshIcon];
 }
@@ -507,6 +592,11 @@
 - (void)handleToggleHidePreviews:(id)sender {
     (void)sender;
     _router.store.hidePreviewsEnabled = !_router.store.hidePreviewsEnabled;
+}
+
+- (void)handleToggleAutoCopyOtp:(id)sender {
+    (void)sender;
+    _router.store.autoCopyOtpEnabled = !_router.store.autoCopyOtpEnabled;
 }
 
 - (void)handleToggleRingSound:(id)sender {

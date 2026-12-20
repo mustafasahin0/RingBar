@@ -18,6 +18,7 @@
     BOOL _ringSoundEnabled;
     BOOL _notifSoundEnabled;
     BOOL _hidePreviewsEnabled;
+    BOOL _autoCopyOtpEnabled;
     NSString *_ringSoundName;
     int64_t _pausedUntilMs;
 }
@@ -55,6 +56,7 @@
         _ringSoundEnabled = YES;
         _notifSoundEnabled = YES;
         _hidePreviewsEnabled = NO;
+        _autoCopyOtpEnabled = NO;
         _ringSoundName = @"Glass";
         _dndEnabled = NO;
         _pausedUntilMs = 0;
@@ -131,6 +133,9 @@
     }
     if ([dict[@"hidePreviewsEnabled"] isKindOfClass:[NSNumber class]]) {
         _hidePreviewsEnabled = [dict[@"hidePreviewsEnabled"] boolValue];
+    }
+    if ([dict[@"autoCopyOtpEnabled"] isKindOfClass:[NSNumber class]]) {
+        _autoCopyOtpEnabled = [dict[@"autoCopyOtpEnabled"] boolValue];
     }
     if ([dict[@"ringSoundName"] isKindOfClass:[NSString class]]) {
         _ringSoundName = [[RBStore sanitizedRingSoundName:dict[@"ringSoundName"]] copy];
@@ -212,6 +217,17 @@
     }
 }
 
+- (BOOL)autoCopyOtpEnabled {
+    @synchronized (self) { return _autoCopyOtpEnabled; }
+}
+
+- (void)setAutoCopyOtpEnabled:(BOOL)autoCopyOtpEnabled {
+    @synchronized (self) {
+        _autoCopyOtpEnabled = autoCopyOtpEnabled;
+        [self save];
+    }
+}
+
 - (NSString *)ringSoundName {
     @synchronized (self) { return _ringSoundName ?: @"Glass"; }
 }
@@ -285,6 +301,7 @@
         dict[@"ringSoundEnabled"] = @(_ringSoundEnabled);
         dict[@"notifSoundEnabled"] = @(_notifSoundEnabled);
         dict[@"hidePreviewsEnabled"] = @(_hidePreviewsEnabled);
+        dict[@"autoCopyOtpEnabled"] = @(_autoCopyOtpEnabled);
         dict[@"ringSoundName"] = _ringSoundName ?: @"Glass";
         if (_pausedUntilMs > 0) {
             dict[@"pausedUntilMs"] = @(_pausedUntilMs);

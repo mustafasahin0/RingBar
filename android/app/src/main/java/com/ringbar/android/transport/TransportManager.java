@@ -119,14 +119,14 @@ public final class TransportManager {
     }
 
     public void dispatchCallEvent(String eventId, String state, String number, String name, long tsMs, Runnable onDone) {
-        if (!store.isForwardCallsEnabled()) {
+        if (!store.isForwardCallsEnabled() || store.isForwardingPaused()) {
             if (onDone != null) onDone.run();
             return;
         }
         worker.execute(() -> {
             try {
                 byte[] json = Protocol.buildCallEventJson(eventId, state, number, name, tsMs);
-                sendEventInternal(json, true);
+                sendEventInternal(json, true, true);
             } catch (Exception ignored) {
             } finally {
                 if (onDone != null) onDone.run();
@@ -136,11 +136,12 @@ public final class TransportManager {
 
     public void dispatchNotificationEvent(String eventId, String notifKey, String action, String appName,
                                           String pkg, String title, String text, long tsMs) {
-        if (!store.isForwardNotificationsEnabled()) return;
+        if (!store.isForwardNotificationsEnabled() || store.isForwardingPaused()) return;
+        final boolean allowBle = !"removed".equals(action);
         worker.execute(() -> {
             try {
                 byte[] json = Protocol.buildNotificationEventJson(eventId, notifKey, action, appName, pkg, title, text, tsMs);
-                sendEventInternal(json, false);
+                sendEventInternal(json, false, allowBle);
             } catch (Exception ignored) {
             }
         });
@@ -152,7 +153,7 @@ public final class TransportManager {
             try {
                 long now = System.currentTimeMillis();
                 byte[] json = Protocol.buildPingEventJson("ping-" + now, now);
-                transport = sendEventInternal(json, true);
+                transport = sendEventInternal(json, true, true);
             } catch (Exception ignored) {
             }
             if (callback != null) {
@@ -211,11 +212,14 @@ public final class TransportManager {
      * Core event-driven delivery: Wi-Fi LAN first (cached IP -> mDNS refresh),
      * automatic Bluetooth LE fallback when Wi-Fi fails or on cellular.
      */
-    private String sendEventInternal(byte[] eventJson, boolean highPriority) {
+    private String sendEventInternal(byte[] eventJson, boolean highPriority, boolean allowBleFallback) {
         PairingStore.PairedMac paired = store.getPairedMac();
         if (paired == null) return null;
 
         boolean onWifi = LanTransport.isOnWifi(appContext);
+        if (!onWifi && !allowBleFallback) {
+            return null;
+        }
         if (reachabilityBackoff.shouldSkip(highPriority, onWifi, System.currentTimeMillis())) {
             return null;
         }
@@ -252,7 +256,7 @@ public final class TransportManager {
             }
 
             // 2. Automatic Fallback: Bluetooth LE GATT (zero idle scan; short hardware-filtered connect-and-send)
-            if (store.isBleFallbackEnabled() && BleTransport.hasBlePermissions(appContext)) {
+            if (allowBleFallback && store.isBleFallbackEnabled() && BleTransport.hasBlePermissions(appContext)) {
                 if (bleTransport.sendEncryptedEvent(appContext, paired.bleLocalName(), wirePacket, paired.encKey, paired.macKey)) {
                     store.recordDelivery("Bluetooth");
                     reachabilityBackoff.recordSuccess();

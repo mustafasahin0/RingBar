@@ -34,11 +34,17 @@ public final class CallStateReceiver extends BroadcastReceiver {
             return;
         }
 
-        String rawNumber = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER);
         final Context appCtx = context.getApplicationContext();
+        TransportManager tm = TransportManager.getInstance(appCtx);
+        if (!tm.getStore().isForwardCallsEnabled()
+                || tm.getStore().isForwardingPaused()
+                || !tm.getStore().hasPairedMacHint()) {
+            return;
+        }
+
+        String rawNumber = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER);
         final PendingResult pendingResult = goAsync();
 
-        TransportManager tm = TransportManager.getInstance(appCtx);
         tm.executeAsync(() -> {
             try {
                 String resolvedName = "";

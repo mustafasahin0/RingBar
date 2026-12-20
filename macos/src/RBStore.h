@@ -19,6 +19,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic) BOOL ringSoundEnabled;
 @property (nonatomic) BOOL notifSoundEnabled;
 @property (nonatomic) BOOL hidePreviewsEnabled;
+@property (nonatomic) BOOL autoCopyOtpEnabled;
 @property (nonatomic, copy) NSString *ringSoundName;
 @property (nonatomic, readonly) int64_t pausedUntilMs;
 

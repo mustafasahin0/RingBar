@@ -2,8 +2,10 @@ package com.ringbar.android.service;
 
 import android.app.KeyguardManager;
 import android.app.Notification;
+import android.app.Person;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Parcelable;
 import android.os.PowerManager;
@@ -13,11 +15,13 @@ import android.service.notification.StatusBarNotification;
 import com.ringbar.android.call.CallStateTracker;
 import com.ringbar.android.crypto.PairingStore;
 import com.ringbar.android.crypto.RingCrypto;
+import com.ringbar.android.transport.LanTransport;
 import com.ringbar.android.transport.TransportManager;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -56,6 +60,18 @@ public final class RingNotificationService extends NotificationListenerService {
         }
     };
 
+    private static final class ActiveVoipCall {
+        final String callerName;
+        final String appCallLabel;
+
+        ActiveVoipCall(String callerName, String appCallLabel) {
+            this.callerName = callerName;
+            this.appCallLabel = appCallLabel;
+        }
+    }
+
+    private final Map<String, ActiveVoipCall> activeVoipCalls = new HashMap<>(4);
+
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
         if (sbn == null) return;
@@ -70,8 +86,10 @@ public final class RingNotificationService extends NotificationListenerService {
         if ((flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
 
         TransportManager tm = TransportManager.getInstance(this);
+        PairingStore store = tm.getStore();
+        if (store.isForwardingPaused() || !store.hasPairedMacHint()) return;
 
-        // 1. Smart handling for incoming-call notifications (only reads EXTRA_TITLE while ringing)
+        // 1. Smart handling for incoming-call notifications (stock dialers + VoIP apps)
         boolean isCallCategory = Notification.CATEGORY_CALL.equals(notif.category);
         if (isCallCategory && DIALER_PACKAGES.contains(pkg)) {
             if (tm.getCallStateTracker().isRinging()) {
@@ -92,8 +110,13 @@ public final class RingNotificationService extends NotificationListenerService {
             return;
         }
 
-        // 2. Early O(1) allowlist, ongoing, lock-state & silent-channel checks BEFORE parsing Bundle extras
-        PairingStore store = tm.getStore();
+        if (isCallCategory) {
+            if (handleVoipCallNotification(sbn, notif, pkg, flags, tm, store)) {
+                return;
+            }
+        }
+
+        // 2. Early O(1) allowlist, ongoing, noisy-category, lock-state & silent-channel checks BEFORE parsing Bundle extras
         if (!store.isForwardNotificationsEnabled()
                 || !NotificationFilter.shouldForward(pkg, store.isAppFilterEnabled(), store.getAllowedPackagesSnapshot())) {
             return;
@@ -101,6 +124,10 @@ public final class RingNotificationService extends NotificationListenerService {
 
         if ((flags & Notification.FLAG_ONGOING_EVENT) != 0
                 || (flags & Notification.FLAG_FOREGROUND_SERVICE) != 0) {
+            return;
+        }
+
+        if (NotificationFilter.isNoisyCategory(notif.category)) {
             return;
         }
 
@@ -114,13 +141,24 @@ public final class RingNotificationService extends NotificationListenerService {
 
         // 3. Only surviving notifications pay for Bundle extra parsing & string extraction
         Bundle extras = notif.extras != null ? notif.extras : Bundle.EMPTY;
+        boolean hasProgress = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0) > 0
+                || extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false);
+        boolean hasMediaSession = extras.containsKey(Notification.EXTRA_MEDIA_SESSION);
+        if (NotificationFilter.isNoisyNotification(notif.category, hasProgress, hasMediaSession)) {
+            return;
+        }
+
         String title = extractText(extras.getCharSequence(Notification.EXTRA_TITLE));
         String text = extractText(extras.getCharSequence(Notification.EXTRA_BIG_TEXT));
         if (text.isEmpty()) {
             text = extractText(extras.getCharSequence(Notification.EXTRA_TEXT));
         }
-        if (text.isEmpty()) {
-            text = extractLatestMessagingText(extras);
+        String[] latestMsg = extractLatestMessagingEntry(extras);
+        if (text.isEmpty() && latestMsg != null) {
+            text = NotificationFilter.formatSenderMessage(title, latestMsg[0], latestMsg[1]);
+        } else if (!text.isEmpty() && latestMsg != null && !latestMsg[0].isEmpty()
+                && text.equals(latestMsg[1])) {
+            text = NotificationFilter.formatSenderMessage(title, latestMsg[0], text);
         }
         if (text.isEmpty()) {
             CharSequence[] lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES);
@@ -171,16 +209,42 @@ public final class RingNotificationService extends NotificationListenerService {
         String pkg = sbn.getPackageName();
         if (pkg == null || pkg.equals(getPackageName())) return;
 
-        String notifKey = stableNotifId(sbn.getKey());
+        String rawKey = sbn.getKey();
+        ActiveVoipCall endedVoip;
+        synchronized (activeVoipCalls) {
+            endedVoip = activeVoipCalls.remove(rawKey);
+        }
+        if (endedVoip != null) {
+            long now = System.currentTimeMillis();
+            String eventId = "voip-end-" + now + "-" + eventSeq.incrementAndGet();
+            TransportManager.getInstance(this).dispatchCallEvent(
+                    eventId,
+                    "ended",
+                    endedVoip.appCallLabel,
+                    endedVoip.callerName,
+                    now,
+                    null
+            );
+            return;
+        }
+
+        String notifKey = stableNotifId(rawKey);
         boolean wasForwarded;
         synchronized (lastPostedDigest) {
             wasForwarded = lastPostedDigest.remove(notifKey) != null;
         }
         if (!wasForwarded) return;
 
+        TransportManager tm = TransportManager.getInstance(this);
+        PairingStore store = tm.getStore();
+        // Never wake a worker thread or BLE radio just to sync notification dismissals off Wi-Fi
+        if (store.isForwardingPaused() || !store.hasPairedMacHint() || !LanTransport.isOnWifi(this)) {
+            return;
+        }
+
         long now = System.currentTimeMillis();
         String eventId = notifKey + "-rm-" + now + "-" + eventSeq.incrementAndGet();
-        TransportManager.getInstance(this).dispatchNotificationEvent(
+        tm.dispatchNotificationEvent(
                 eventId,
                 notifKey,
                 "removed",
@@ -193,16 +257,113 @@ public final class RingNotificationService extends NotificationListenerService {
     }
 
     @SuppressWarnings("deprecation")
-    private static String extractLatestMessagingText(Bundle extras) {
+    private boolean handleVoipCallNotification(StatusBarNotification sbn, Notification notif, String pkg,
+                                               int flags, TransportManager tm, PairingStore store) {
+        Bundle extras = notif.extras != null ? notif.extras : Bundle.EMPTY;
+        int callType = extras.getInt("android.callType", NotificationFilter.CALL_TYPE_UNKNOWN);
+        boolean hasFullScreenIntent = notif.fullScreenIntent != null;
+        boolean isInsistent = (flags & Notification.FLAG_INSISTENT) != 0;
+        boolean showsChronometer = extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false);
+
+        String rawKey = sbn.getKey();
+        ActiveVoipCall existing;
+        synchronized (activeVoipCalls) {
+            existing = activeVoipCalls.get(rawKey);
+        }
+
+        NotificationFilter.VoipCallAction action = NotificationFilter.classifyVoipCall(
+                callType, hasFullScreenIntent, isInsistent, showsChronometer, existing != null);
+
+        if (action == NotificationFilter.VoipCallAction.RINGING) {
+            if (!store.isForwardCallsEnabled()) return true;
+            String callerName = extractCallPersonName(extras);
+            if (callerName.isEmpty()) {
+                callerName = extractText(extras.getCharSequence(Notification.EXTRA_TITLE));
+            }
+            callerName = truncate(callerName, 80);
+            boolean isVideo = extras.getBoolean("android.callIsVideo", false);
+            String appCallLabel = truncate(resolveAppLabel(pkg) + (isVideo ? " Video" : " Call"), 48);
+
+            boolean shouldDispatch;
+            synchronized (activeVoipCalls) {
+                ActiveVoipCall prev = activeVoipCalls.get(rawKey);
+                if (prev == null) {
+                    if (activeVoipCalls.size() >= 8) {
+                        activeVoipCalls.clear();
+                    }
+                    activeVoipCalls.put(rawKey, new ActiveVoipCall(callerName, appCallLabel));
+                    shouldDispatch = true;
+                } else if (prev.callerName.isEmpty() && !callerName.isEmpty()) {
+                    activeVoipCalls.put(rawKey, new ActiveVoipCall(callerName, appCallLabel));
+                    shouldDispatch = true;
+                } else {
+                    shouldDispatch = false;
+                }
+            }
+            if (shouldDispatch) {
+                long now = System.currentTimeMillis();
+                String eventId = "voip-" + now + "-" + eventSeq.incrementAndGet();
+                tm.dispatchCallEvent(eventId, "ringing", appCallLabel, callerName, now, null);
+            }
+            return true;
+        }
+
+        if (action == NotificationFilter.VoipCallAction.ANSWERED) {
+            ActiveVoipCall prev;
+            synchronized (activeVoipCalls) {
+                prev = activeVoipCalls.remove(rawKey);
+            }
+            if (prev != null) {
+                long now = System.currentTimeMillis();
+                String eventId = "voip-ans-" + now + "-" + eventSeq.incrementAndGet();
+                tm.dispatchCallEvent(eventId, "answered", prev.appCallLabel, prev.callerName, now, null);
+            }
+            return true;
+        }
+
+        return false;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static String extractCallPersonName(Bundle extras) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                Parcelable p = extras.getParcelable("android.callPerson");
+                if (p instanceof Person) {
+                    CharSequence name = ((Person) p).getName();
+                    if (name != null) return name.toString().trim();
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return "";
+    }
+
+    /**
+     * Extracts [sender, text] from the newest MessagingStyle message entry, or null if absent.
+     */
+    @SuppressWarnings("deprecation")
+    private static String[] extractLatestMessagingEntry(Bundle extras) {
         try {
             Parcelable[] msgs = extras.getParcelableArray(Notification.EXTRA_MESSAGES);
             if (msgs != null && msgs.length > 0 && msgs[msgs.length - 1] instanceof Bundle) {
                 Bundle last = (Bundle) msgs[msgs.length - 1];
-                return extractText(last.getCharSequence("text"));
+                String text = extractText(last.getCharSequence("text"));
+                String sender = extractText(last.getCharSequence("sender"));
+                if (sender.isEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    Parcelable sp = last.getParcelable("sender_person");
+                    if (sp instanceof Person) {
+                        CharSequence name = ((Person) sp).getName();
+                        if (name != null) sender = name.toString().trim();
+                    }
+                }
+                if (!text.isEmpty()) {
+                    return new String[]{sender, text};
+                }
             }
         } catch (Exception ignored) {
         }
-        return "";
+        return null;
     }
 
     private boolean isPhoneUnlockedAndInteractive() {

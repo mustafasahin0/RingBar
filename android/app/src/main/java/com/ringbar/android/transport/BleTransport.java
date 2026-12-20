@@ -40,6 +40,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class BleTransport {
 
     private static final long SCAN_TIMEOUT_MS = 3500L;
+    private static final long SERVICE_MATCH_GRACE_MS = 300L;
     private static final long GATT_READY_TIMEOUT_MS = 4500L;
     private static final long ACK_TIMEOUT_MS = 2800L;
     private static final long PAIR_WAIT_TIMEOUT_MS = 60_000L;
@@ -59,8 +60,13 @@ public final class BleTransport {
     }
 
     private final AtomicInteger txSeq = new AtomicInteger(0);
+    private volatile String lastAckedBleAddress;
     private BluetoothLeScanner activeScanner;
     private ScanCallback activeScanCallback;
+
+    public void clearCachedTarget() {
+        lastAckedBleAddress = null;
+    }
 
     public static boolean hasBlePermissions(Context context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -139,9 +145,11 @@ public final class BleTransport {
         BluetoothLeScanner scanner = adapter.getBluetoothLeScanner();
         if (scanner == null) return null;
 
-        CountDownLatch latch = new CountDownLatch(1);
+        CountDownLatch exactLatch = new CountDownLatch(1);
+        CountDownLatch serviceLatch = new CountDownLatch(1);
         AtomicReference<BluetoothDevice> exactMatch = new AtomicReference<>();
         AtomicReference<BluetoothDevice> serviceMatch = new AtomicReference<>();
+        final String cachedAddr = lastAckedBleAddress;
 
         ScanFilter filter = new ScanFilter.Builder()
                 .setServiceUuid(new ParcelUuid(Protocol.BLE_SERVICE_UUID))
@@ -155,25 +163,30 @@ public final class BleTransport {
             public void onScanResult(int callbackType, ScanResult result) {
                 BluetoothDevice dev = result.getDevice();
                 if (dev == null) return;
-                serviceMatch.compareAndSet(null, dev);
+                if (serviceMatch.compareAndSet(null, dev)) {
+                    serviceLatch.countDown();
+                }
                 String recName = (result.getScanRecord() != null) ? result.getScanRecord().getDeviceName() : null;
                 String devName = dev.getName();
-                boolean matches = (expectedBleLocalName == null || expectedBleLocalName.isEmpty())
+                String addr = dev.getAddress();
+                boolean matchesName = (expectedBleLocalName == null || expectedBleLocalName.isEmpty())
                         || expectedBleLocalName.equalsIgnoreCase(recName)
                         || expectedBleLocalName.equalsIgnoreCase(devName);
-                if (matches) {
+                boolean matchesCachedAddr = (cachedAddr != null && cachedAddr.equalsIgnoreCase(addr));
+                if (matchesName || matchesCachedAddr) {
                     exactMatch.compareAndSet(null, dev);
-                    latch.countDown();
+                    exactLatch.countDown();
                 }
             }
         };
 
         try {
             scanner.startScan(Collections.singletonList(filter), settings, cb);
-            // Wait up to 1.2s for exact local-name match; if macOS advertised its host name instead,
-            // fall back to the first peripheral advertising our unique 128-bit RingBar Service UUID.
-            if (!latch.await(1200L, TimeUnit.MILLISECONDS) && serviceMatch.get() == null) {
-                latch.await(SCAN_TIMEOUT_MS - 1200L, TimeUnit.MILLISECONDS);
+            // Wait until either an exact match arrives OR any peripheral advertising our unique
+            // 128-bit RingBar Service UUID appears, then allow a brief 300ms grace window for an
+            // exact name match (cuts scan power ~70% when macOS advertises its hostname).
+            if (serviceLatch.await(SCAN_TIMEOUT_MS, TimeUnit.MILLISECONDS) && exactMatch.get() == null) {
+                exactLatch.await(SERVICE_MATCH_GRACE_MS, TimeUnit.MILLISECONDS);
             }
         } catch (Exception ignored) {
         } finally {
@@ -196,7 +209,11 @@ public final class BleTransport {
             RingCrypto.OpenedEnvelope opened = RingCrypto.openEnvelope(
                     ackPacket, Protocol.MSG_ENCRYPTED_ACK, encKey, macKey);
             JSONObject ackJson = new JSONObject(new String(opened.plaintext, StandardCharsets.UTF_8));
-            return ackJson.optBoolean("ok", false);
+            boolean ok = ackJson.optBoolean("ok", false);
+            if (ok) {
+                lastAckedBleAddress = device.getAddress();
+            }
+            return ok;
         } catch (Exception ignored) {
             return false;
         } finally {

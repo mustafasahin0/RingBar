@@ -10,7 +10,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 + (void)previewSystemSoundNamed:(nullable NSString *)soundName;
 
-- (void)showRingingEvent:(RBEvent *)event playSound:(BOOL)playSound soundName:(nullable NSString *)soundName;
+- (void)showRingingEvent:(RBEvent *)event
+               playSound:(BOOL)playSound
+               soundName:(nullable NSString *)soundName
+            hidePreviews:(BOOL)hidePreviews;
 - (void)dismiss;
 
 @end

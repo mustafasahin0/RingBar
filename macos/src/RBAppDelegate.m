@@ -122,7 +122,8 @@
         demo.timestampMs = [RBProtocol currentTimeMillis];
         [s->_callBanner showRingingEvent:demo
                                playSound:s->_store.ringSoundEnabled
-                               soundName:s->_store.ringSoundName];
+                               soundName:s->_store.ringSoundName
+                            hidePreviews:s->_store.hidePreviewsEnabled];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             if (s->_router.activeCall == nil) {
                 [s->_callBanner dismiss];
@@ -184,6 +185,7 @@
                     [s->_updater openReleasesPage];
                 }
             }
+            malloc_zone_pressure_relief(NULL, 0);
         }];
     };
     _statusBar.onQuitAction = ^{
@@ -258,7 +260,8 @@
     if (event.callState == RBCallStateRinging) {
         [_callBanner showRingingEvent:event
                             playSound:_store.ringSoundEnabled
-                            soundName:_store.ringSoundName];
+                            soundName:_store.ringSoundName
+                         hidePreviews:_store.hidePreviewsEnabled];
     } else {
         [_callBanner dismiss];
         if (event.callState == RBCallStateMissed) {
@@ -280,6 +283,9 @@
         [_statusBar refreshIcon];
     }
     if ([_store isAlertsPausedAtMs:nowMs]) return;
+    if (_store.autoCopyOtpEnabled && !_store.hidePreviewsEnabled && event.verificationCode.length > 0) {
+        [RBNotifier copySensitiveStringToPasteboard:event.verificationCode autoClearAfterSeconds:120.0];
+    }
     [_notifier postNotificationEvent:event
                            playSound:_store.notifSoundEnabled
                         hidePreviews:_store.hidePreviewsEnabled];

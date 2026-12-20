@@ -15,6 +15,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)removeNotificationWithKey:(NSString *)notifKey;
 - (void)postMissedCallEvent:(RBEvent *)event playSound:(BOOL)playSound hidePreviews:(BOOL)hidePreviews;
 
++ (void)copySensitiveStringToPasteboard:(NSString *)value autoClearAfterSeconds:(NSTimeInterval)seconds;
+
 @end
 
 NS_ASSUME_NONNULL_END

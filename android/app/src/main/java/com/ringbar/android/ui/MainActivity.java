@@ -15,6 +15,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.service.quicksettings.TileService;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.View;
@@ -30,6 +31,7 @@ import android.widget.Toast;
 import com.ringbar.android.R;
 import com.ringbar.android.crypto.PairingStore;
 import com.ringbar.android.service.NotificationFilter;
+import com.ringbar.android.service.RingBarTileService;
 import com.ringbar.android.service.RingNotificationService;
 import com.ringbar.android.transport.BleTransport;
 import com.ringbar.android.transport.LanTransport;
@@ -62,6 +64,7 @@ public final class MainActivity extends Activity {
     private Button btnPing;
     private Button btnUnpair;
 
+    private Switch swPauseAll;
     private Switch swCalls;
     private Switch swNotifs;
     private Switch swAppFilter;
@@ -159,6 +162,7 @@ public final class MainActivity extends Activity {
         btnPing = findViewById(R.id.btn_ping);
         btnUnpair = findViewById(R.id.btn_unpair);
 
+        swPauseAll = findViewById(R.id.sw_pause_all);
         swCalls = findViewById(R.id.sw_calls);
         swNotifs = findViewById(R.id.sw_notifs);
         swAppFilter = findViewById(R.id.sw_app_filter);
@@ -188,6 +192,13 @@ public final class MainActivity extends Activity {
     }
 
     private void wireActions() {
+        swPauseAll.setChecked(store.isForwardingPaused());
+        swPauseAll.setOnCheckedChangeListener((btn, checked) -> {
+            store.setForwardingPaused(checked);
+            refreshAppFilterUi();
+            requestTileRefresh();
+        });
+
         swCalls.setChecked(store.isForwardCallsEnabled());
         swCalls.setOnCheckedChangeListener((btn, checked) -> store.setForwardCallsEnabled(checked));
 
@@ -239,7 +250,9 @@ public final class MainActivity extends Activity {
                     .setPositiveButton("Unpair", (d, which) -> {
                         store.clearPairing();
                         transport.getLanTransport().closePooledSocket();
+                        transport.getBleTransport().clearCachedTarget();
                         refreshUi();
+                        requestTileRefresh();
                         Toast.makeText(this, "Unpaired", Toast.LENGTH_SHORT).show();
                     })
                     .setNegativeButton("Cancel", null)
@@ -354,10 +367,18 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshAppFilterUi() {
-        boolean notifsOn = store.isForwardNotificationsEnabled();
+        boolean paused = store.isForwardingPaused();
+        if (swPauseAll.isChecked() != paused) {
+            swPauseAll.setChecked(paused);
+        }
+        boolean notifsOn = !paused && store.isForwardNotificationsEnabled();
         boolean filterOn = store.isAppFilterEnabled();
         int count = store.getAllowedPackagesSnapshot().size();
 
+        swCalls.setEnabled(!paused);
+        swCalls.setAlpha(paused ? 0.45f : 1.0f);
+        swNotifs.setEnabled(!paused);
+        swNotifs.setAlpha(paused ? 0.45f : 1.0f);
         swAppFilter.setEnabled(notifsOn);
         btnChooseApps.setEnabled(notifsOn);
         btnChooseApps.setAlpha(notifsOn ? 1.0f : 0.45f);
@@ -717,6 +738,7 @@ public final class MainActivity extends Activity {
                     if (approved) {
                         Toast.makeText(MainActivity.this, "Paired with " + macName + "!", Toast.LENGTH_LONG).show();
                         refreshUi();
+                        requestTileRefresh();
                     } else {
                         Toast.makeText(MainActivity.this,
                                 "Pairing failed: " + (error != null ? error : "unknown error"),
@@ -731,6 +753,13 @@ public final class MainActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         refreshPermissions();
+    }
+
+    private void requestTileRefresh() {
+        try {
+            TileService.requestListeningState(this, new ComponentName(this, RingBarTileService.class));
+        } catch (Exception ignored) {
+        }
     }
 
     private static String relativeTime(long tsMs) {

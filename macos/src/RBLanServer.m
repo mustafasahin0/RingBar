@@ -5,6 +5,8 @@
 #import <arpa/inet.h>
 #import <net/if.h>
 
+static const NSUInteger kRBMaxConcurrentClients = 4;
+
 @interface RBLanClientState : NSObject
 @property (nonatomic, strong) nw_connection_t connection;
 @property (nonatomic, strong) RBTcpFrameDecoder *decoder;
@@ -18,7 +20,8 @@
     RBEventRouter *_router;
     dispatch_queue_t _queue;
     nw_listener_t _listener;
-    NSMutableSet<RBLanClientState *> *_clients;
+    nw_path_monitor_t _pathMonitor;
+    NSMutableArray<RBLanClientState *> *_clients;
     uint16_t _listeningPort;
     uint16_t _preferredPort;
     BOOL _advertiseBonjour;
@@ -32,9 +35,16 @@
     if (self) {
         _router = router;
         _queue = dispatch_queue_create("com.ringbar.lan", DISPATCH_QUEUE_SERIAL);
-        _clients = [NSMutableSet set];
+        _clients = [NSMutableArray arrayWithCapacity:kRBMaxConcurrentClients];
     }
     return self;
+}
+
+- (void)dealloc {
+    if (_pathMonitor) {
+        nw_path_monitor_cancel(_pathMonitor);
+        _pathMonitor = nil;
+    }
 }
 
 - (uint16_t)listeningPort {
@@ -75,8 +85,33 @@
         started = [self startListenerOnQueueWithPort:port
                                     advertiseBonjour:advertiseBonjour
                                        allowFallback:allowFallback];
+        if (started && advertiseBonjour) {
+            [self startPathMonitorOnQueue];
+        }
     });
     return started;
+}
+
+- (void)startPathMonitorOnQueue {
+    if (_pathMonitor) {
+        nw_path_monitor_cancel(_pathMonitor);
+        _pathMonitor = nil;
+    }
+    nw_path_monitor_t monitor = nw_path_monitor_create();
+    if (!monitor) return;
+    __weak typeof(self) weakSelf = self;
+    nw_path_monitor_set_queue(monitor, _queue);
+    nw_path_monitor_set_update_handler(monitor, ^(nw_path_t path) {
+        __strong typeof(weakSelf) s = weakSelf;
+        if (!s || s->_stoppedByUser) return;
+        if (nw_path_get_status(path) == nw_path_status_satisfied && !s->_isListening) {
+            [s startListenerOnQueueWithPort:s->_preferredPort
+                           advertiseBonjour:s->_advertiseBonjour
+                              allowFallback:s->_allowEphemeralFallback];
+        }
+    });
+    _pathMonitor = monitor;
+    nw_path_monitor_start(monitor);
 }
 
 - (BOOL)startListenerOnQueueWithPort:(uint16_t)port
@@ -89,7 +124,12 @@
 
     nw_parameters_t params = nw_parameters_create_secure_tcp(
         NW_PARAMETERS_DISABLE_PROTOCOL,
-        NW_PARAMETERS_DEFAULT_CONFIGURATION
+        ^(nw_protocol_options_t tcpOpts) {
+            nw_tcp_options_set_enable_keepalive(tcpOpts, true);
+            nw_tcp_options_set_keepalive_idle_time(tcpOpts, 30);
+            nw_tcp_options_set_keepalive_interval(tcpOpts, 10);
+            nw_tcp_options_set_keepalive_count(tcpOpts, 3);
+        }
     );
     if (!params) return NO;
     nw_parameters_set_reuse_local_address(params, true);
@@ -181,6 +221,14 @@
 }
 
 - (void)acceptConnection:(nw_connection_t)connection {
+    while (_clients.count >= kRBMaxConcurrentClients) {
+        RBLanClientState *oldest = _clients.firstObject;
+        if (!oldest) break;
+        oldest.closed = YES;
+        nw_connection_cancel(oldest.connection);
+        [_clients removeObjectAtIndex:0];
+    }
+
     RBLanClientState *client = [[RBLanClientState alloc] init];
     client.connection = connection;
     client.decoder = [[RBTcpFrameDecoder alloc] init];
@@ -271,6 +319,10 @@
 - (void)stop {
     dispatch_sync(_queue, ^{
         self->_stoppedByUser = YES;
+        if (self->_pathMonitor) {
+            nw_path_monitor_cancel(self->_pathMonitor);
+            self->_pathMonitor = nil;
+        }
         if (self->_listener) {
             nw_listener_cancel(self->_listener);
             self->_listener = nil;

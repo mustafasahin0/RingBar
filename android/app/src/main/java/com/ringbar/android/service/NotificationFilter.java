@@ -46,6 +46,87 @@ public final class NotificationFilter {
     public static final int IMPORTANCE_MIN = 1;
     public static final int IMPORTANCE_LOW = 2;
 
+    // Mirrors Notification.CallStyle.CALL_TYPE_* constants (API 31+) for pure JVM testing
+    public static final int CALL_TYPE_UNKNOWN = 0;
+    public static final int CALL_TYPE_INCOMING = 1;
+    public static final int CALL_TYPE_ONGOING = 2;
+    public static final int CALL_TYPE_SCREENING = 3;
+
+    public enum VoipCallAction {
+        RINGING,
+        ANSWERED,
+        IGNORE
+    }
+
+    private static final Set<String> NOISY_CATEGORIES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "transport",
+            "progress",
+            "sys",
+            "service",
+            "status"
+    )));
+
+    /**
+     * Classifies a non-dialer CATEGORY_CALL notification (WhatsApp, Telegram, Signal, Meet, etc.)
+     * into RINGING, ANSWERED (when an active ringing key transitions to ongoing), or IGNORE.
+     */
+    public static VoipCallAction classifyVoipCall(int callType,
+                                                  boolean hasFullScreenIntent,
+                                                  boolean isInsistent,
+                                                  boolean showsChronometer,
+                                                  boolean isAlreadyTracked) {
+        if (callType == CALL_TYPE_INCOMING) {
+            return VoipCallAction.RINGING;
+        }
+        if (callType == CALL_TYPE_ONGOING || callType == CALL_TYPE_SCREENING) {
+            return isAlreadyTracked ? VoipCallAction.ANSWERED : VoipCallAction.IGNORE;
+        }
+        if (showsChronometer) {
+            return isAlreadyTracked ? VoipCallAction.ANSWERED : VoipCallAction.IGNORE;
+        }
+        if (hasFullScreenIntent || isInsistent) {
+            return VoipCallAction.RINGING;
+        }
+        return isAlreadyTracked ? VoipCallAction.ANSWERED : VoipCallAction.IGNORE;
+    }
+
+    /**
+     * Fast category-only noise check invoked before parsing Bundle extras.
+     */
+    public static boolean isNoisyCategory(String category) {
+        return category != null && NOISY_CATEGORIES.contains(category);
+    }
+
+    /**
+     * Suppresses media controllers, download/upload progress bars, and background system categories
+     * without skipping FLAG_LOCAL_ONLY (so allowlisted banking/2FA alerts are never dropped).
+     */
+    public static boolean isNoisyNotification(String category, boolean hasProgress, boolean hasMediaSession) {
+        return isNoisyCategory(category) || hasProgress || hasMediaSession;
+    }
+
+    /**
+     * Prepends sender attribution in group chats without duplicating when title already equals sender
+     * or when the message text already starts with "Sender:".
+     */
+    public static String formatSenderMessage(String title, String sender, String text) {
+        String cleanText = (text != null) ? text.trim() : "";
+        String cleanSender = (sender != null) ? sender.trim() : "";
+        if (cleanText.isEmpty() || cleanSender.isEmpty()) {
+            return cleanText;
+        }
+        String cleanTitle = (title != null) ? title.trim() : "";
+        if (!cleanTitle.isEmpty() && cleanTitle.equalsIgnoreCase(cleanSender)) {
+            return cleanText;
+        }
+        String lowerText = cleanText.toLowerCase(Locale.US);
+        String lowerSender = cleanSender.toLowerCase(Locale.US);
+        if (lowerText.startsWith(lowerSender + ":") || lowerText.startsWith(lowerSender + " :")) {
+            return cleanText;
+        }
+        return cleanSender + ": " + cleanText;
+    }
+
     /**
      * O(1) allowlist check invoked in RingNotificationService before text extraction or encryption.
      */

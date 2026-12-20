@@ -110,13 +110,10 @@ static NSString *const kRBActionCopyNumber = @"RINGBAR_COPY_NUMBER";
             content.subtitle = event.title;
         }
         content.body = event.text.length > 0 ? event.text : @"";
-        NSString *combined = (event.title.length > 0 && event.text.length > 0)
-            ? [NSString stringWithFormat:@"%@ %@", event.title, event.text]
-            : (event.text.length > 0 ? event.text : event.title);
-        NSString *code = [RBProtocol extractVerificationCodeFromText:combined];
+        NSString *code = event.verificationCode;
         if (code.length > 0) {
             content.categoryIdentifier = kRBCategoryCode;
-            content.userInfo = @{ @"copyValue": code };
+            content.userInfo = @{ @"copyValue": code, @"sensitive": @YES };
         }
     }
     if (event.packageName.length > 0) {
@@ -158,9 +155,9 @@ static NSString *const kRBActionCopyNumber = @"RINGBAR_COPY_NUMBER";
         if (event.callerName.length > 0 && event.callerNumber.length > 0) {
             content.body = event.callerNumber;
         }
-        if (event.callerNumber.length > 0) {
+        if ([RBProtocol isCopyablePhoneNumber:event.callerNumber]) {
             content.categoryIdentifier = kRBCategoryCall;
-            content.userInfo = @{ @"copyValue": event.callerNumber };
+            content.userInfo = @{ @"copyValue": event.callerNumber, @"sensitive": @NO };
         }
     }
     content.threadIdentifier = @"com.ringbar.calls";
@@ -186,19 +183,53 @@ static NSString *const kRBActionCopyNumber = @"RINGBAR_COPY_NUMBER";
     completionHandler(opts);
 }
 
++ (void)copySensitiveStringToPasteboard:(NSString *)value autoClearAfterSeconds:(NSTimeInterval)seconds {
+    if (value.length == 0) return;
+    void (^writeBlock)(void) = ^{
+        NSPasteboard *pb = [NSPasteboard generalPasteboard];
+        [pb clearContents];
+        [pb setString:value forType:NSPasteboardTypeString];
+        [pb setData:[NSData data] forType:@"org.nspasteboard.TransientType"];
+        [pb setData:[NSData data] forType:@"org.nspasteboard.ConcealedType"];
+        if (seconds > 0.0) {
+            NSInteger writtenChangeCount = pb.changeCount;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                NSPasteboard *curPb = [NSPasteboard generalPasteboard];
+                if (curPb.changeCount == writtenChangeCount) {
+                    [curPb clearContents];
+                }
+            });
+        }
+    };
+    if ([NSThread isMainThread]) {
+        writeBlock();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), writeBlock);
+    }
+}
+
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center
 didReceiveNotificationResponse:(UNNotificationResponse *)response
          withCompletionHandler:(void (^)(void))completionHandler {
     (void)center;
     NSString *actionId = response.actionIdentifier;
-    if ([actionId isEqualToString:kRBActionCopyCode] || [actionId isEqualToString:kRBActionCopyNumber]) {
-        id val = response.notification.request.content.userInfo[@"copyValue"];
+    if ([actionId isEqualToString:kRBActionCopyCode]
+        || [actionId isEqualToString:kRBActionCopyNumber]
+        || [actionId isEqualToString:UNNotificationDefaultActionIdentifier]) {
+        NSDictionary *info = response.notification.request.content.userInfo;
+        id val = info[@"copyValue"];
         if ([val isKindOfClass:[NSString class]] && [(NSString *)val length] > 0) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                NSPasteboard *pb = [NSPasteboard generalPasteboard];
-                [pb clearContents];
-                [pb setString:(NSString *)val forType:NSPasteboardTypeString];
-            });
+            BOOL sensitive = [info[@"sensitive"] isKindOfClass:[NSNumber class]] && [info[@"sensitive"] boolValue];
+            if (sensitive) {
+                [RBNotifier copySensitiveStringToPasteboard:(NSString *)val autoClearAfterSeconds:120.0];
+            } else {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    NSPasteboard *pb = [NSPasteboard generalPasteboard];
+                    [pb clearContents];
+                    [pb setString:(NSString *)val forType:NSPasteboardTypeString];
+                });
+            }
         }
     }
     completionHandler();

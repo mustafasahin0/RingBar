@@ -60,6 +60,7 @@ typedef NS_ENUM(NSInteger, RBNotifAction) {
 @property (nonatomic, copy) NSString *packageName;
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy) NSString *text;
+@property (nonatomic, readonly, nullable, copy) NSString *verificationCode;
 
 + (nullable instancetype)eventFromJSONData:(NSData *)data transport:(RBTransportKind)transport;
 - (NSString *)displayCallerLabel;
@@ -86,6 +87,7 @@ typedef NS_ENUM(NSInteger, RBNotifAction) {
 + (nullable NSDictionary *)decodeJSONData:(NSData *)data;
 + (int64_t)currentTimeMillis;
 + (nullable NSString *)extractVerificationCodeFromText:(nullable NSString *)text;
++ (BOOL)isCopyablePhoneNumber:(nullable NSString *)text;
 @end
 
 NS_ASSUME_NONNULL_END

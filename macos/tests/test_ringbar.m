@@ -425,6 +425,35 @@ static void testVerificationCodeExtraction(void) {
     RB_ASSERT([[RBProtocol extractVerificationCodeFromText:@"Your one-time passcode for 2026 tax portal is 903812"] isEqualToString:@"903812"],
               "Should prefer 6-digit code over 4-digit year");
 
+    // International & language-agnostic G-XXXXXX OTP extraction
+    RB_ASSERT([[RBProtocol extractVerificationCodeFromText:@"G-482910 ist dein Bestaetigungswert."] isEqualToString:@"482910"],
+              "Failed to extract G-XXXXXX without English keywords");
+    RB_ASSERT([[RBProtocol extractVerificationCodeFromText:@"Doğrulama kodunuz: 739104"] isEqualToString:@"739104"],
+              "Failed to extract Turkish verification code");
+    RB_ASSERT([[RBProtocol extractVerificationCodeFromText:@"Tek kullanımlık şifre: 882190"] isEqualToString:@"882190"],
+              "Failed to extract Turkish sifre OTP");
+    RB_ASSERT([[RBProtocol extractVerificationCodeFromText:@"Tu código de acceso es 419022"] isEqualToString:@"419022"],
+              "Failed to extract Spanish OTP");
+    RB_ASSERT([[RBProtocol extractVerificationCodeFromText:@"Dein Sicherheitscode lautet 660123"] isEqualToString:@"660123"],
+              "Failed to extract German OTP");
+
+    // Copyable phone number filter (rejects VoIP call labels like "WhatsApp Call")
+    RB_ASSERT([RBProtocol isCopyablePhoneNumber:@"+1 (555) 019-2834"], "Valid US phone number rejected");
+    RB_ASSERT([RBProtocol isCopyablePhoneNumber:@"555-0199"], "Short valid phone number rejected");
+    RB_ASSERT([RBProtocol isCopyablePhoneNumber:@"*67 555 1234"], "Dialer prefix phone number rejected");
+    RB_ASSERT(![RBProtocol isCopyablePhoneNumber:@"WhatsApp Call"], "VoIP label wrongly accepted as phone number");
+    RB_ASSERT(![RBProtocol isCopyablePhoneNumber:@"Telegram Video"], "VoIP video label wrongly accepted");
+    RB_ASSERT(![RBProtocol isCopyablePhoneNumber:@"12"], "Too-short number accepted");
+    RB_ASSERT(![RBProtocol isCopyablePhoneNumber:@""], "Empty string accepted");
+
+    // RBEvent cached verificationCode
+    RBEvent *otpEv = [[RBEvent alloc] init];
+    otpEv.type = RBEventTypeNotification;
+    otpEv.notifAction = RBNotifActionPosted;
+    otpEv.title = @"Bank";
+    otpEv.text = @"Your login code is 551209";
+    RB_ASSERT([otpEv.verificationCode isEqualToString:@"551209"], "RBEvent.verificationCode mismatch");
+
     // Non-OTP false positive guards
     RB_ASSERT([RBProtocol extractVerificationCodeFromText:@"Meet me at 1234 Main St at 2026"] == nil,
               "Non-keyword text should not extract code");
@@ -447,10 +476,12 @@ static void testStorePreferencesPauseAndDeterministicPort(void) {
     RB_ASSERT(p1 >= 49152 && p1 < 59152, "Preferred port out of high range: %u", (unsigned)p1);
     RB_ASSERT(store.notifSoundEnabled == YES, "Default notifSoundEnabled should be YES");
     RB_ASSERT(store.hidePreviewsEnabled == NO, "Default hidePreviewsEnabled should be NO");
+    RB_ASSERT(store.autoCopyOtpEnabled == NO, "Default autoCopyOtpEnabled should be NO");
     RB_ASSERT([store.ringSoundName isEqualToString:@"Glass"], "Default ringSoundName should be Glass");
 
     store.notifSoundEnabled = NO;
     store.hidePreviewsEnabled = YES;
+    store.autoCopyOtpEnabled = YES;
     store.ringSoundName = @"Submarine";
     [store pauseForSeconds:3600 fromMs:1000000LL];
     RB_ASSERT([store isAlertsPausedAtMs:1000000LL], "Should be paused right after pauseForSeconds");
@@ -463,6 +494,7 @@ static void testStorePreferencesPauseAndDeterministicPort(void) {
     RB_ASSERT(reloaded.preferredLanPort == p1, "Preferred port must stay stable across reloads");
     RB_ASSERT(reloaded.notifSoundEnabled == NO, "notifSoundEnabled did not persist");
     RB_ASSERT(reloaded.hidePreviewsEnabled == YES, "hidePreviewsEnabled did not persist");
+    RB_ASSERT(reloaded.autoCopyOtpEnabled == YES, "autoCopyOtpEnabled did not persist");
     RB_ASSERT([reloaded.ringSoundName isEqualToString:@"Submarine"], "ringSoundName did not persist");
     RB_ASSERT([reloaded isAlertsPausedAtMs:1000000LL + 1000LL], "pausedUntilMs did not persist");
 
@@ -527,6 +559,65 @@ static void testPreferredPortAndConflictFallback(void) {
     printf("PASS: testPreferredPortAndConflictFallback\n");
 }
 
+static void testLanServerClientCapEvictsOldest(void) {
+    NSString *tmpPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                         [NSString stringWithFormat:@"ringbar-cap-%u.json", arc4random()]];
+    RBStore *store = [[RBStore alloc] initWithFilePath:tmpPath];
+    RBEventRouter *router = [[RBEventRouter alloc] initWithStore:store];
+    RBLanServer *server = [[RBLanServer alloc] initWithRouter:router];
+
+    __block uint16_t boundPort = 0;
+    server.onReadyBlock = ^(uint16_t port) { boundPort = port; };
+    RB_ASSERT([server startWithPort:0 advertiseBonjour:NO], "Failed to start server for cap test");
+
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:3.0];
+    while (boundPort == 0 && [deadline timeIntervalSinceNow] > 0) {
+        [[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+    }
+    RB_ASSERT(boundPort > 0, "Cap test server failed to bind");
+
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(boundPort);
+    inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+
+    int fds[5] = {-1, -1, -1, -1, -1};
+    for (int i = 0; i < 5; i++) {
+        fds[i] = socket(AF_INET, SOCK_STREAM, 0);
+        RB_ASSERT(fds[i] >= 0, "socket %d failed", i);
+        RB_ASSERT(connect(fds[i], (struct sockaddr *)&addr, sizeof(addr)) == 0, "connect %d failed", i);
+        usleep(30000);
+    }
+
+    // The 5th connection should evict the oldest (fds[0]) while fds[4] remains fully functional
+    struct timeval tv;
+    tv.tv_sec = 1;
+    tv.tv_usec = 0;
+    setsockopt(fds[0], SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    uint8_t probe = 0;
+    ssize_t r0 = recv(fds[0], &probe, 1, 0);
+    RB_ASSERT(r0 == 0 || r0 < 0, "Oldest client socket was not evicted when cap exceeded");
+
+    RBEphemeralKeyPair *kp = [RBCrypto generateEphemeralKeyPair:nil];
+    NSData *hello = [RBProtocol encodePlaintextPacket:RBMsgTypePairHello jsonObject:@{
+        @"deviceId": @"1122334455667788",
+        @"deviceName": @"CapCheck",
+        @"pubKey": [kp.publicKeyX963 base64EncodedStringWithOptions:0]
+    }];
+    NSData *frame = [RBProtocol encodeTcpFrame:hello];
+    RB_ASSERT(writeAll(fds[4], frame.bytes, frame.length), "Failed writing on 5th client");
+    NSData *chal = readTcpFramedPacket(fds[4]);
+    RB_ASSERT(chal != nil, "5th client did not receive PAIR_CHALLENGE");
+
+    for (int i = 0; i < 5; i++) {
+        if (fds[i] >= 0) close(fds[i]);
+    }
+    [server stop];
+    [[NSFileManager defaultManager] removeItemAtPath:tmpPath error:nil];
+    printf("PASS: testLanServerClientCapEvictsOldest\n");
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         NSString *vectorsPath = (argc > 1)
@@ -538,6 +629,7 @@ int main(int argc, const char *argv[]) {
         testVerificationCodeExtraction();
         testStorePreferencesPauseAndDeterministicPort();
         testPreferredPortAndConflictFallback();
+        testLanServerClientCapEvictsOldest();
         testLoopbackPairingAndEvents();
 
         if (gFailures == 0) {

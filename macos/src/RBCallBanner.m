@@ -15,10 +15,12 @@
     NSTextField *_nameLabel;
     NSTextField *_subtitleLabel;
     NSView *_iconBadge;
+    NSButton *_copyButton;
     NSButton *_muteButton;
     NSTimer *_ringSoundTimer;
     NSTimer *_safetyTimeoutTimer;
     NSString *_soundName;
+    NSString *_copyableNumber;
     BOOL _soundMutedByUser;
     pid_t _activeSoundPid;
     NSObject *_soundLock;
@@ -72,10 +74,13 @@
     return _panel != nil && _panel.isVisible;
 }
 
-- (void)showRingingEvent:(RBEvent *)event playSound:(BOOL)playSound soundName:(nullable NSString *)soundName {
+- (void)showRingingEvent:(RBEvent *)event
+               playSound:(BOOL)playSound
+               soundName:(nullable NSString *)soundName
+            hidePreviews:(BOOL)hidePreviews {
     if (![NSThread isMainThread]) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            [self showRingingEvent:event playSound:playSound soundName:soundName];
+            [self showRingingEvent:event playSound:playSound soundName:soundName hidePreviews:hidePreviews];
         });
         return;
     }
@@ -89,14 +94,29 @@
         newlyCreated = YES;
     }
 
-    _nameLabel.stringValue = [event displayCallerLabel];
-
     NSString *transport = [event transportDisplayName];
-    if (event.callerName.length > 0 && event.callerNumber.length > 0) {
-        _subtitleLabel.stringValue = [NSString stringWithFormat:@"%@  •  Incoming (%@)", event.callerNumber, transport];
+    BOOL canCopyNumber = (!hidePreviews && [RBProtocol isCopyablePhoneNumber:event.callerNumber]);
+    _copyableNumber = canCopyNumber ? [event.callerNumber copy] : nil;
+
+    if (hidePreviews) {
+        _nameLabel.stringValue = @"Incoming Call";
+        _subtitleLabel.stringValue = [NSString stringWithFormat:@"Caller hidden  •  %@", transport];
     } else {
-        _subtitleLabel.stringValue = [NSString stringWithFormat:@"Incoming Call  •  %@", transport];
+        _nameLabel.stringValue = [event displayCallerLabel];
+        if (event.callerName.length > 0 && event.callerNumber.length > 0) {
+            _subtitleLabel.stringValue = [NSString stringWithFormat:@"%@  •  Incoming (%@)", event.callerNumber, transport];
+        } else {
+            _subtitleLabel.stringValue = [NSString stringWithFormat:@"Incoming Call  •  %@", transport];
+        }
     }
+
+    _copyButton.hidden = !canCopyNumber;
+    if (canCopyNumber) {
+        _copyButton.image = [NSImage imageWithSystemSymbolName:@"doc.on.doc" accessibilityDescription:@"Copy Number"];
+        _copyButton.contentTintColor = [NSColor secondaryLabelColor];
+        _copyButton.toolTip = @"Copy Number";
+    }
+    [self updateLabelAndButtonFramesPlaySound:playSound showCopy:canCopyNumber];
 
     [self resetSafetyTimer];
 
@@ -122,6 +142,23 @@
     }
 }
 
+- (void)updateLabelAndButtonFramesPlaySound:(BOOL)playSound showCopy:(BOOL)showCopy {
+    if (!_panel) return;
+    CGFloat width = _panel.frame.size.width;
+    CGFloat rightEdge = width - 40.0; // space for Dismiss button
+    if (playSound) {
+        _muteButton.frame = NSMakeRect(rightEdge - 26.0, 28.0, 24.0, 24.0);
+        rightEdge -= 28.0;
+    }
+    if (showCopy) {
+        _copyButton.frame = NSMakeRect(rightEdge - 26.0, 28.0, 24.0, 24.0);
+        rightEdge -= 28.0;
+    }
+    CGFloat textWidth = MAX(120.0, rightEdge - 72.0 - 6.0);
+    _nameLabel.frame = NSMakeRect(72.0, 43.0, textWidth, 22.0);
+    _subtitleLabel.frame = NSMakeRect(72.0, 21.0, textWidth, 18.0);
+}
+
 - (NSRect)targetPanelFrame {
     NSPoint mouseLoc = [NSEvent mouseLocation];
     NSScreen *screen = nil;
@@ -135,7 +172,7 @@
         screen = [NSScreen mainScreen] ?: NSScreen.screens.firstObject;
     }
     NSRect visible = screen ? screen.visibleFrame : NSMakeRect(0, 0, 1440, 900);
-    CGFloat width = 360.0;
+    CGFloat width = 372.0;
     CGFloat height = 84.0;
     CGFloat x = NSMaxX(visible) - width - 16.0;
     CGFloat y = NSMaxY(visible) - height - 12.0;
@@ -209,6 +246,18 @@
     subLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [bg addSubview:subLabel];
 
+    // Copy number button (shown only for phone numbers when previews are visible)
+    NSButton *copyBtn = [[NSButton alloc] initWithFrame:NSMakeRect(frame.size.width - 94, 28, 24, 24)];
+    copyBtn.bordered = NO;
+    copyBtn.bezelStyle = NSBezelStyleInline;
+    copyBtn.image = [NSImage imageWithSystemSymbolName:@"doc.on.doc" accessibilityDescription:@"Copy Number"];
+    copyBtn.contentTintColor = [NSColor secondaryLabelColor];
+    copyBtn.toolTip = @"Copy Number";
+    copyBtn.target = self;
+    copyBtn.action = @selector(handleCopyNumberClicked:);
+    copyBtn.hidden = YES;
+    [bg addSubview:copyBtn];
+
     // Mute chime button (silences Mac chime while keeping caller ID visible)
     NSButton *muteBtn = [[NSButton alloc] initWithFrame:NSMakeRect(frame.size.width - 66, 28, 24, 24)];
     muteBtn.bordered = NO;
@@ -237,7 +286,28 @@
     _nameLabel = nameLabel;
     _subtitleLabel = subLabel;
     _iconBadge = badge;
+    _copyButton = copyBtn;
     _muteButton = muteBtn;
+}
+
+- (void)handleCopyNumberClicked:(id)sender {
+    (void)sender;
+    if (_copyableNumber.length == 0) return;
+    NSPasteboard *pb = [NSPasteboard generalPasteboard];
+    [pb clearContents];
+    [pb setString:_copyableNumber forType:NSPasteboardTypeString];
+    _copyButton.image = [NSImage imageWithSystemSymbolName:@"checkmark" accessibilityDescription:@"Copied"];
+    _copyButton.contentTintColor = [NSColor systemGreenColor];
+    _copyButton.toolTip = @"Copied!";
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.4 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) s = weakSelf;
+        if (!s || !s->_copyButton) return;
+        s->_copyButton.image = [NSImage imageWithSystemSymbolName:@"doc.on.doc" accessibilityDescription:@"Copy Number"];
+        s->_copyButton.contentTintColor = [NSColor secondaryLabelColor];
+        s->_copyButton.toolTip = @"Copy Number";
+    });
 }
 
 - (void)handleMuteClicked:(id)sender {
@@ -316,7 +386,12 @@
     __weak typeof(self) weakSelf = self;
     _safetyTimeoutTimer = [NSTimer scheduledTimerWithTimeInterval:75.0 repeats:NO block:^(NSTimer * _Nonnull timer) {
         (void)timer;
-        [weakSelf dismiss];
+        __strong typeof(weakSelf) s = weakSelf;
+        if (!s) return;
+        [s dismiss];
+        if (s.onUserDismissBlock) {
+            s.onUserDismissBlock();
+        }
     }];
 }
 
@@ -339,7 +414,9 @@
     _nameLabel = nil;
     _subtitleLabel = nil;
     _iconBadge = nil;
+    _copyButton = nil;
     _muteButton = nil;
+    _copyableNumber = nil;
     _soundMutedByUser = NO;
 
     [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {

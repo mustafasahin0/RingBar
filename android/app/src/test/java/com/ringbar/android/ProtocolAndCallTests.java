@@ -302,4 +302,63 @@ public class ProtocolAndCallTests {
         assertFalse(NotificationFilter.shouldSuppressImportance(3, true));
         assertFalse(NotificationFilter.shouldSuppressImportance(4, true));
     }
+
+    @Test
+    public void testVoipCallClassification() {
+        // Android 12+ CallStyle: CALL_TYPE_INCOMING always rings
+        assertEquals(NotificationFilter.VoipCallAction.RINGING,
+                NotificationFilter.classifyVoipCall(NotificationFilter.CALL_TYPE_INCOMING, false, false, false, false));
+
+        // Android 12+ CallStyle: CALL_TYPE_ONGOING transitions tracked ringing -> ANSWERED, untracked -> IGNORE
+        assertEquals(NotificationFilter.VoipCallAction.ANSWERED,
+                NotificationFilter.classifyVoipCall(NotificationFilter.CALL_TYPE_ONGOING, false, false, true, true));
+        assertEquals(NotificationFilter.VoipCallAction.IGNORE,
+                NotificationFilter.classifyVoipCall(NotificationFilter.CALL_TYPE_ONGOING, false, false, true, false));
+        assertEquals(NotificationFilter.VoipCallAction.ANSWERED,
+                NotificationFilter.classifyVoipCall(NotificationFilter.CALL_TYPE_SCREENING, false, false, false, true));
+
+        // Legacy VoIP apps (callType == 0): fullScreenIntent or FLAG_INSISTENT means ringing
+        assertEquals(NotificationFilter.VoipCallAction.RINGING,
+                NotificationFilter.classifyVoipCall(NotificationFilter.CALL_TYPE_UNKNOWN, true, false, false, false));
+        assertEquals(NotificationFilter.VoipCallAction.RINGING,
+                NotificationFilter.classifyVoipCall(NotificationFilter.CALL_TYPE_UNKNOWN, false, true, false, false));
+
+        // Legacy VoIP apps: chronometer means active ongoing call (never ringing)
+        assertEquals(NotificationFilter.VoipCallAction.ANSWERED,
+                NotificationFilter.classifyVoipCall(NotificationFilter.CALL_TYPE_UNKNOWN, true, false, true, true));
+        assertEquals(NotificationFilter.VoipCallAction.IGNORE,
+                NotificationFilter.classifyVoipCall(NotificationFilter.CALL_TYPE_UNKNOWN, true, false, true, false));
+
+        // Plain missed-call notification without ringing signals -> IGNORE when untracked (allows normal notif fallback)
+        assertEquals(NotificationFilter.VoipCallAction.IGNORE,
+                NotificationFilter.classifyVoipCall(NotificationFilter.CALL_TYPE_UNKNOWN, false, false, false, false));
+    }
+
+    @Test
+    public void testNoisyNotificationAndGroupSenderFormatting() {
+        assertTrue(NotificationFilter.isNoisyNotification("transport", false, false));
+        assertTrue(NotificationFilter.isNoisyNotification("progress", false, false));
+        assertTrue(NotificationFilter.isNoisyNotification("sys", false, false));
+        assertTrue(NotificationFilter.isNoisyNotification("service", false, false));
+        assertTrue(NotificationFilter.isNoisyNotification("status", false, false));
+        assertTrue(NotificationFilter.isNoisyNotification(null, true, false));
+        assertTrue(NotificationFilter.isNoisyNotification(null, false, true));
+
+        assertFalse(NotificationFilter.isNoisyNotification("msg", false, false));
+        assertFalse(NotificationFilter.isNoisyNotification("email", false, false));
+        assertFalse(NotificationFilter.isNoisyNotification(null, false, false));
+
+        // Group chat prepends sender when distinct from title
+        assertEquals("Bob: See you at 5",
+                NotificationFilter.formatSenderMessage("Family Chat", "Bob", "See you at 5"));
+        // 1-on-1 chat where title already equals sender does NOT duplicate
+        assertEquals("See you at 5",
+                NotificationFilter.formatSenderMessage("Bob", "Bob", "See you at 5"));
+        // Already prefixed text does NOT duplicate
+        assertEquals("Bob: See you at 5",
+                NotificationFilter.formatSenderMessage("Family Chat", "Bob", "Bob: See you at 5"));
+        // Empty sender leaves text untouched
+        assertEquals("Hello",
+                NotificationFilter.formatSenderMessage("Group", "", "Hello"));
+    }
 }

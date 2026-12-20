@@ -39,11 +39,19 @@ public final class PairingStore {
     private static final String K_ALLOWED_PACKAGES = "allowed_packages";
     private static final String K_SCREEN_OFF_ONLY = "screen_off_only";
     private static final String K_SKIP_SILENT_NOTIFS = "skip_silent_notifs";
+    private static final String K_FORWARDING_PAUSED = "forwarding_paused";
 
     private final SharedPreferences prefs;
     private volatile Set<String> cachedAllowedPackages;
     private volatile PairedMac cachedPairedMac;
     private volatile String cachedAndroidId;
+    private volatile boolean cachedFwdCalls;
+    private volatile boolean cachedFwdNotifs;
+    private volatile boolean cachedBleFallback;
+    private volatile boolean cachedAppFilterEnabled;
+    private volatile boolean cachedScreenOffOnly;
+    private volatile boolean cachedSkipSilentNotifs;
+    private volatile boolean cachedForwardingPaused;
 
     public static final class PairedMac {
         public final String macId;
@@ -66,6 +74,22 @@ public final class PairingStore {
 
     public PairingStore(Context context) {
         this.prefs = context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        this.cachedFwdCalls = prefs.getBoolean(K_FWD_CALLS, true);
+        this.cachedFwdNotifs = prefs.getBoolean(K_FWD_NOTIFS, true);
+        this.cachedBleFallback = prefs.getBoolean(K_BLE_FALLBACK, true);
+        this.cachedAppFilterEnabled = prefs.getBoolean(K_APP_FILTER_ENABLED, false);
+        this.cachedScreenOffOnly = prefs.getBoolean(K_SCREEN_OFF_ONLY, false);
+        this.cachedSkipSilentNotifs = prefs.getBoolean(K_SKIP_SILENT_NOTIFS, true);
+        this.cachedForwardingPaused = prefs.getBoolean(K_FORWARDING_PAUSED, false);
+    }
+
+    /**
+     * Fast pairing-existence check without touching AndroidKeyStore on the main thread.
+     */
+    public boolean hasPairedMacHint() {
+        if (cachedPairedMac != null) return true;
+        String macId = prefs.getString(K_MAC_ID, null);
+        return macId != null && macId.length() == 16;
     }
 
     public String getOrCreateAndroidId() {
@@ -190,51 +214,66 @@ public final class PairingStore {
     }
 
     public boolean isForwardCallsEnabled() {
-        return prefs.getBoolean(K_FWD_CALLS, true);
+        return cachedFwdCalls;
     }
 
     public void setForwardCallsEnabled(boolean enabled) {
+        cachedFwdCalls = enabled;
         prefs.edit().putBoolean(K_FWD_CALLS, enabled).apply();
     }
 
     public boolean isForwardNotificationsEnabled() {
-        return prefs.getBoolean(K_FWD_NOTIFS, true);
+        return cachedFwdNotifs;
     }
 
     public void setForwardNotificationsEnabled(boolean enabled) {
+        cachedFwdNotifs = enabled;
         prefs.edit().putBoolean(K_FWD_NOTIFS, enabled).apply();
     }
 
     public boolean isBleFallbackEnabled() {
-        return prefs.getBoolean(K_BLE_FALLBACK, true);
+        return cachedBleFallback;
     }
 
     public void setBleFallbackEnabled(boolean enabled) {
+        cachedBleFallback = enabled;
         prefs.edit().putBoolean(K_BLE_FALLBACK, enabled).apply();
     }
 
     public boolean isAppFilterEnabled() {
-        return prefs.getBoolean(K_APP_FILTER_ENABLED, false);
+        return cachedAppFilterEnabled;
     }
 
     public void setAppFilterEnabled(boolean enabled) {
+        cachedAppFilterEnabled = enabled;
         prefs.edit().putBoolean(K_APP_FILTER_ENABLED, enabled).apply();
     }
 
     public boolean isScreenOffOnlyEnabled() {
-        return prefs.getBoolean(K_SCREEN_OFF_ONLY, false);
+        return cachedScreenOffOnly;
     }
 
     public void setScreenOffOnlyEnabled(boolean enabled) {
+        cachedScreenOffOnly = enabled;
         prefs.edit().putBoolean(K_SCREEN_OFF_ONLY, enabled).apply();
     }
 
     public boolean isSkipSilentNotifsEnabled() {
-        return prefs.getBoolean(K_SKIP_SILENT_NOTIFS, true);
+        return cachedSkipSilentNotifs;
     }
 
     public void setSkipSilentNotifsEnabled(boolean enabled) {
+        cachedSkipSilentNotifs = enabled;
         prefs.edit().putBoolean(K_SKIP_SILENT_NOTIFS, enabled).apply();
+    }
+
+    public boolean isForwardingPaused() {
+        return cachedForwardingPaused;
+    }
+
+    public void setForwardingPaused(boolean paused) {
+        cachedForwardingPaused = paused;
+        prefs.edit().putBoolean(K_FORWARDING_PAUSED, paused).apply();
     }
 
     /**

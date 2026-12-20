@@ -134,11 +134,18 @@
                 android:textStyle="bold" />
 
             <Switch
+                android:id="@+id/sw_pause_all"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="42dp"
+                android:text="Pause All Forwarding" />
+
+            <Switch
                 android:id="@+id/sw_calls"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:minHeight="42dp"
-                android:text="Incoming Calls (Caller Name &amp; Number)" />
+                android:text="Incoming Calls (Cellular &amp; VoIP)" />
 
             <Switch
                 android:id="@+id/sw_notifs"

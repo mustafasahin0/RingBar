@@ -4,25 +4,26 @@
 
 RingBar is created by Mustafa Sahin (`mustafasahin0`) for people who want instant Android incoming-call banners and notification mirroring on macOS without Electron, cloud accounts, telemetry, background battery drain, or heavy runtimes.
 
-## Measured Resource Benchmarks (v1.2.0)
+## Measured Resource Benchmarks (v1.3.0)
 
-- **macOS Physical Memory (`footprint`)**: ~12 MB at idle (`0.1%` memory on macOS, 6 threads total; out-of-process `/usr/bin/afplay` chimes & `/usr/bin/curl` update checks keep `CoreAudio.component` and `CFNetwork` out of RAM, with `malloc_zone_pressure_relief` after banner/menu/pairing close)
+- **macOS Physical Memory (`footprint`)**: ~12.2 MB at idle (`0.1%` memory on macOS; out-of-process `/usr/bin/afplay` chimes & `/usr/bin/curl` update checks keep `CoreAudio.component` and `CFNetwork` out of RAM, menu items release after `menuDidClose:`, and `malloc_zone_pressure_relief` trims transient pages after banners, menus, pairing, and update alerts)
 - **macOS CPU Usage**: 0.0% at idle (measured via `ps`)
-- **macOS App Size**: 192 KB `arm64` / 400 KB Universal `arm64` + `x86_64` signed binary (**1.7 MB** compressed `.dmg` with full Retina `.icns`)
-- **Android APK Size**: 43 KB signed release `.apk` (`44,492 bytes`, Pure Java + Android Framework APIs + R8 full mode; zero Kotlin stdlib, zero AndroidX/Compose)
-- **Android Background RAM & Design**: **5.9 MB total PSS** (`872 KB` Java Heap, `0 KB` Graphics, `0.0%` idle CPU measured on Android 15 ARM64) — event-driven only with **0 idle worker threads** (timeout executors), RAM-cached pairing keys (no per-alert Keystore IPC), 25s away-from-Mac backoff (calls always bypass), zero polling loops, zero persistent foreground service, and zero always-on BLE scanning
+- **macOS App Size**: 193 KB `arm64` / 401 KB Universal `arm64` + `x86_64` signed binary (**1.7 MB** compressed `.dmg` with full Retina `.icns`)
+- **Android APK Size**: 48 KB signed release `.apk` (`49,236 bytes`, Pure Java + Android Framework APIs + R8 full mode; zero Kotlin stdlib, zero AndroidX/Compose)
+- **Android Background RAM & Design**: **5.3 MB total PSS** (`656 KB` Java Heap, `0 KB` Graphics, `0.0%` idle CPU measured on Android 15 ARM64) — event-driven only with **0 idle worker threads** (timeout executors), RAM-cached pairing keys & setting toggles, Wi-Fi-only dismissal sync, 300ms BLE UUID grace window, 25s away-from-Mac backoff (calls always bypass), zero polling loops, zero persistent foreground service, and zero always-on BLE scanning
 
 ## Core Features
 
-- **Live Floating Incoming Call Banner on macOS (Read-Only)**: Non-activating `NSPanel` HUD (`NSVisualEffectView`) opens on your active cursor monitor over regular and fullscreen windows without stealing keyboard focus, showing resolved Contact name, phone number, transport badge (`Wi-Fi` or `Bluetooth`), selectable macOS system ringtones, an inline Mute Chime button, and instant auto-dismiss when answered, ended, or missed on your Android phone (plus local Dismiss `×`).
-- **Native macOS Notification Center Alerts, Privacy & Smart Filters**: Android app notifications appear in macOS Notification Center grouped per app, with O(1) per-app allowlist, **Only When Phone Is Locked**, and **Skip Silent Notifications** evaluated on Android before Bundle parsing or networking. macOS adds **Hide Notification Previews** (screen-sharing safe mode), **Pause for 1 Hour**, separate app notification sound toggle, one-click **Copy Code / Copy Number** actions, and automatic dismissal sync.
-- **Instant Local Wi-Fi Primary + Automatic Bluetooth LE Fallback**: Uses a deterministic high LAN port per Mac (with ephemeral fallback) + Bonjour/mDNS (`_ringbar._tcp`) and macOS sleep/wake recovery, automatically falling back to Bluetooth LE GATT when off Wi-Fi.
+- **Live Floating Cellular & VoIP Incoming Call Banner on macOS (Read-Only)**: Non-activating `NSPanel` HUD (`NSVisualEffectView`) opens on your active cursor monitor over regular and fullscreen windows without stealing keyboard focus, supporting cellular calls and VoIP apps (WhatsApp, Telegram, Signal, Google Meet, Discord) with resolved Contact name, phone number or app call badge, inline Copy Number & Mute Chime buttons, Privacy Mode masking, selectable macOS system ringtones, and instant auto-dismiss when answered, ended, or missed on your Android phone.
+- **Native macOS Notification Center Alerts, Privacy & Smart Filters**: Android app notifications appear in macOS Notification Center grouped per app (with group-chat sender attribution), filtering unselected apps, media controllers, progress bars, unlocked-phone alerts, and silent channels on Android before Bundle parsing or networking, plus a native Quick Settings tile (`TileService`) and Android 13+ Material You monochrome adaptive icon. macOS adds `⌥`-click instant Pause toggle, 30m/1h/4h pause presets, **Hide Notification Previews**, direct-click **Copy Code / Copy Number**, opt-in **Auto-Copy Verification Codes** (transient/concealed clipboard with 2-minute auto-clear, `G-XXXXXX` & international OTP keywords), and Wi-Fi dismissal sync.
+- **Instant Local Wi-Fi Primary + Fast Bluetooth LE Fallback**: Uses a deterministic high LAN port per Mac (with ephemeral fallback, 4-socket cap, and kernel TCP keepalive) + Bonjour/mDNS (`_ringbar._tcp`), passive `nw_path_monitor_t` Wi-Fi & sleep/wake recovery, and fast Bluetooth LE GATT fallback when off Wi-Fi.
 - **End-to-End Local Encryption**: Ephemeral P-256 ECDH + RFC 5869 HKDF-SHA256 + 6-digit SAS pairing confirmation + Encrypt-then-MAC (`AES-256-CTR` + 128-bit `HMAC-SHA256`), replay window check, and failover deduplication. Zero cloud servers or accounts.
 - **Zero-Bloat Update Checker**: Out-of-process `/usr/bin/curl -sI` strict-HTTPS redirect check on macOS (never loads `CFNetwork` into RAM) and `HEAD`-only `HttpURLConnection` check on Android against GitHub Releases.
 
 ## Installation & Links
 
-- **Version**: 1.2.0
+- **Version**: 1.3.0
+- **Homebrew (macOS)**: `brew install --cask mustafasahin0/tap/ringbar`
 - **Platforms**: macOS 13.0+ (Apple Silicon & Intel Universal) and Android 8.0+ (API 26–35+)
 - **Price & License**: Free, MIT License
 - **Website & Interactive Demo**: https://mustafasahin0.github.io/RingBar/

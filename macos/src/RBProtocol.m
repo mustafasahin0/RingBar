@@ -14,7 +14,10 @@ static NSString *RBStringField(NSDictionary *dict, NSString *key) {
     return [val isKindOfClass:[NSString class]] ? (NSString *)val : @"";
 }
 
-@implementation RBEvent
+@implementation RBEvent {
+    BOOL _verificationCodeComputed;
+    NSString *_cachedVerificationCode;
+}
 
 + (nullable instancetype)eventFromJSONData:(NSData *)data transport:(RBTransportKind)transport {
     NSDictionary *dict = [RBProtocol decodeJSONData:data];
@@ -67,6 +70,19 @@ static NSString *RBStringField(NSDictionary *dict, NSString *key) {
 
 - (NSString *)transportDisplayName {
     return (self.transport == RBTransportKindBluetooth) ? @"Bluetooth" : @"Wi-Fi";
+}
+
+- (nullable NSString *)verificationCode {
+    if (_verificationCodeComputed) return _cachedVerificationCode;
+    _verificationCodeComputed = YES;
+    if (self.type != RBEventTypeNotification || self.notifAction != RBNotifActionPosted) {
+        return nil;
+    }
+    NSString *combined = (self.title.length > 0 && self.text.length > 0)
+        ? [NSString stringWithFormat:@"%@ %@", self.title, self.text]
+        : (self.text.length > 0 ? self.text : self.title);
+    _cachedVerificationCode = [[RBProtocol extractVerificationCodeFromText:combined] copy];
+    return _cachedVerificationCode;
 }
 
 @end
@@ -269,12 +285,31 @@ static BOOL RBContainsKeywordToken(const char *haystack, const char *kw) {
     size_t kwLen = strlen(kw);
     const char *p = haystack;
     while ((p = strcasestr(p, kw)) != NULL) {
-        BOOL leftOk = (p == haystack) || !isalnum((unsigned char)p[-1]);
-        BOOL rightOk = (p[kwLen] == '\0') || !isalnum((unsigned char)p[kwLen]);
+        BOOL leftOk = (p == haystack) || ((unsigned char)p[-1] < 0x80 && !isalnum((unsigned char)p[-1]));
+        BOOL rightOk = (p[kwLen] == '\0') || ((unsigned char)p[kwLen] < 0x80 && !isalnum((unsigned char)p[kwLen]));
         if (leftOk && rightOk) return YES;
         p += kwLen;
     }
     return NO;
+}
+
++ (BOOL)isCopyablePhoneNumber:(nullable NSString *)text {
+    if (text.length < 3 || text.length > 32) return NO;
+    const char *s = text.UTF8String;
+    if (!s) return NO;
+    int digits = 0;
+    for (size_t i = 0; s[i] != '\0'; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (isdigit(c)) {
+            digits++;
+        } else if (c == '+' || c == '-' || c == '(' || c == ')' ||
+                   c == ' ' || c == '.' || c == '#' || c == '*') {
+            continue;
+        } else {
+            return NO;
+        }
+    }
+    return digits >= 3;
 }
 
 + (nullable NSString *)extractVerificationCodeFromText:(nullable NSString *)text {
@@ -282,10 +317,32 @@ static BOOL RBContainsKeywordToken(const char *haystack, const char *kw) {
     const char *s = text.UTF8String;
     if (!s) return nil;
 
+    size_t len = strlen(s);
+
+    // Direct match for Google's G-XXXXXX format regardless of message language
+    for (size_t i = 0; i + 8 <= len; i++) {
+        if (s[i] == 'G' && s[i + 1] == '-') {
+            BOOL leftOk = (i == 0) || ((unsigned char)s[i - 1] < 0x80 && !isalnum((unsigned char)s[i - 1]));
+            BOOL rightOk = (i + 8 == len) || ((unsigned char)s[i + 8] < 0x80 && !isalnum((unsigned char)s[i + 8]));
+            if (leftOk && rightOk &&
+                isdigit((unsigned char)s[i + 2]) && isdigit((unsigned char)s[i + 3]) &&
+                isdigit((unsigned char)s[i + 4]) && isdigit((unsigned char)s[i + 5]) &&
+                isdigit((unsigned char)s[i + 6]) && isdigit((unsigned char)s[i + 7])) {
+                char gCode[7];
+                memcpy(gCode, s + i + 2, 6);
+                gCode[6] = '\0';
+                return [NSString stringWithUTF8String:gCode];
+            }
+        }
+    }
+
     static const char *const kKeywords[] = {
         "code", "otp", "pin", "passcode", "verification", "verify",
-        "2fa", "login", "security", "token", "one-time", "one time",
-        "confirm", "sign-in", "sign in"
+        "2fa", "mfa", "totp", "login", "security", "token",
+        "one-time", "one time", "confirm", "sign-in", "sign in",
+        "kod", "kodu", "doğrulama", "Doğrulama", "dogrulama",
+        "şifre", "Şifre", "sifre", "código", "Código", "codigo",
+        "codice", "bestätigung", "Bestätigung", "sicherheitscode"
     };
     BOOL hasKeyword = NO;
     size_t kwCount = sizeof(kKeywords) / sizeof(kKeywords[0]);
@@ -297,7 +354,6 @@ static BOOL RBContainsKeywordToken(const char *haystack, const char *kw) {
     }
     if (!hasKeyword) return nil;
 
-    size_t len = strlen(s);
     char bestCode[16] = {0};
     int bestScore = 0;
 
