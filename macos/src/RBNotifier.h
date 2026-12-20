@@ -11,9 +11,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)requestAuthorizationIfAvailable;
 - (void)refreshAuthorizationStatus:(void (^ _Nullable)(BOOL enabled, NSString *summary))completion;
 - (void)openNotificationSettings;
-- (void)postNotificationEvent:(RBEvent *)event;
+- (void)postNotificationEvent:(RBEvent *)event playSound:(BOOL)playSound hidePreviews:(BOOL)hidePreviews;
 - (void)removeNotificationWithKey:(NSString *)notifKey;
-- (void)postMissedCallEvent:(RBEvent *)event;
+- (void)postMissedCallEvent:(RBEvent *)event playSound:(BOOL)playSound hidePreviews:(BOOL)hidePreviews;
 
 @end
 

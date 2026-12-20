@@ -10,9 +10,28 @@
 @property (nonatomic, readwrite, nullable, copy) NSString *pairedDeviceName;
 @property (nonatomic, readwrite, nullable, copy) NSData *encKey;
 @property (nonatomic, readwrite, nullable, copy) NSData *macKey;
+@property (nonatomic, readwrite) int64_t pausedUntilMs;
 @end
 
-@implementation RBStore
+@implementation RBStore {
+    BOOL _dndEnabled;
+    BOOL _ringSoundEnabled;
+    BOOL _notifSoundEnabled;
+    BOOL _hidePreviewsEnabled;
+    NSString *_ringSoundName;
+    int64_t _pausedUntilMs;
+}
+
++ (NSArray<NSString *> *)availableRingSoundNames {
+    return @[@"Glass", @"Ping", @"Submarine", @"Tink", @"Pop", @"Hero"];
+}
+
++ (NSString *)sanitizedRingSoundName:(nullable NSString *)name {
+    if (name.length > 0 && [[self availableRingSoundNames] containsObject:name]) {
+        return name;
+    }
+    return @"Glass";
+}
 
 + (NSString *)defaultStateFilePath {
     NSArray<NSString *> *paths = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES);
@@ -34,19 +53,37 @@
     if (self) {
         _filePath = [filePath copy];
         _ringSoundEnabled = YES;
+        _notifSoundEnabled = YES;
+        _hidePreviewsEnabled = NO;
+        _ringSoundName = @"Glass";
         _dndEnabled = NO;
+        _pausedUntilMs = 0;
         [self loadOrInitialize];
     }
     return self;
 }
 
 - (BOOL)isPaired {
-    return self.pairedDeviceId.length == 16 && self.encKey.length == 32 && self.macKey.length == 32;
+    @synchronized (self) {
+        return self.pairedDeviceId.length == 16 && self.encKey.length == 32 && self.macKey.length == 32;
+    }
 }
 
 - (NSString *)bleLocalName {
     NSString *prefix = self.macId.length >= 8 ? [self.macId substringToIndex:8] : self.macId;
     return [NSString stringWithFormat:@"RB-%@", prefix];
+}
+
+- (uint16_t)preferredLanPort {
+    const char *s = self.macId.UTF8String;
+    uint32_t hash = 2166136261u;
+    if (s) {
+        while (*s) {
+            hash ^= (uint8_t)(*s++);
+            hash *= 16777619u;
+        }
+    }
+    return (uint16_t)(49152u + (hash % 10000u));
 }
 
 - (void)loadOrInitialize {
@@ -89,6 +126,18 @@
     if ([dict[@"ringSoundEnabled"] isKindOfClass:[NSNumber class]]) {
         _ringSoundEnabled = [dict[@"ringSoundEnabled"] boolValue];
     }
+    if ([dict[@"notifSoundEnabled"] isKindOfClass:[NSNumber class]]) {
+        _notifSoundEnabled = [dict[@"notifSoundEnabled"] boolValue];
+    }
+    if ([dict[@"hidePreviewsEnabled"] isKindOfClass:[NSNumber class]]) {
+        _hidePreviewsEnabled = [dict[@"hidePreviewsEnabled"] boolValue];
+    }
+    if ([dict[@"ringSoundName"] isKindOfClass:[NSString class]]) {
+        _ringSoundName = [[RBStore sanitizedRingSoundName:dict[@"ringSoundName"]] copy];
+    }
+    if ([dict[@"pausedUntilMs"] isKindOfClass:[NSNumber class]]) {
+        _pausedUntilMs = [dict[@"pausedUntilMs"] longLongValue];
+    }
 
     if (!dict) {
         [self save];
@@ -118,17 +167,103 @@
     }
 }
 
+- (BOOL)dndEnabled {
+    @synchronized (self) { return _dndEnabled; }
+}
+
 - (void)setDndEnabled:(BOOL)dndEnabled {
     @synchronized (self) {
         _dndEnabled = dndEnabled;
+        _pausedUntilMs = 0;
         [self save];
     }
+}
+
+- (BOOL)ringSoundEnabled {
+    @synchronized (self) { return _ringSoundEnabled; }
 }
 
 - (void)setRingSoundEnabled:(BOOL)ringSoundEnabled {
     @synchronized (self) {
         _ringSoundEnabled = ringSoundEnabled;
         [self save];
+    }
+}
+
+- (BOOL)notifSoundEnabled {
+    @synchronized (self) { return _notifSoundEnabled; }
+}
+
+- (void)setNotifSoundEnabled:(BOOL)notifSoundEnabled {
+    @synchronized (self) {
+        _notifSoundEnabled = notifSoundEnabled;
+        [self save];
+    }
+}
+
+- (BOOL)hidePreviewsEnabled {
+    @synchronized (self) { return _hidePreviewsEnabled; }
+}
+
+- (void)setHidePreviewsEnabled:(BOOL)hidePreviewsEnabled {
+    @synchronized (self) {
+        _hidePreviewsEnabled = hidePreviewsEnabled;
+        [self save];
+    }
+}
+
+- (NSString *)ringSoundName {
+    @synchronized (self) { return _ringSoundName ?: @"Glass"; }
+}
+
+- (void)setRingSoundName:(NSString *)ringSoundName {
+    @synchronized (self) {
+        _ringSoundName = [[RBStore sanitizedRingSoundName:ringSoundName] copy];
+        [self save];
+    }
+}
+
+- (int64_t)pausedUntilMs {
+    @synchronized (self) { return _pausedUntilMs; }
+}
+
+- (BOOL)isAlertsPausedAtMs:(int64_t)nowMs {
+    @synchronized (self) {
+        return _dndEnabled || (_pausedUntilMs > 0 && nowMs < _pausedUntilMs);
+    }
+}
+
+- (int64_t)remainingPauseSecondsAtMs:(int64_t)nowMs {
+    @synchronized (self) {
+        if (_pausedUntilMs <= nowMs) return 0;
+        return (_pausedUntilMs - nowMs + 999LL) / 1000LL;
+    }
+}
+
+- (void)pauseForSeconds:(int64_t)seconds fromMs:(int64_t)nowMs {
+    @synchronized (self) {
+        _dndEnabled = NO;
+        _pausedUntilMs = (seconds > 0) ? (nowMs + seconds * 1000LL) : 0;
+        [self save];
+    }
+}
+
+- (void)resumeAlerts {
+    @synchronized (self) {
+        _dndEnabled = NO;
+        _pausedUntilMs = 0;
+        [self save];
+    }
+}
+
+- (BOOL)clearExpiredPauseAtMs:(int64_t)nowMs {
+    @synchronized (self) {
+        if (_pausedUntilMs > 0 && nowMs >= _pausedUntilMs) {
+            _pausedUntilMs = 0;
+            [self save];
+            return YES;
+        }
+        return NO;
     }
 }
 
@@ -146,8 +281,14 @@
         NSMutableDictionary *dict = [NSMutableDictionary dictionary];
         dict[@"macId"] = self.macId;
         dict[@"macName"] = self.macName;
-        dict[@"dndEnabled"] = @(self.dndEnabled);
-        dict[@"ringSoundEnabled"] = @(self.ringSoundEnabled);
+        dict[@"dndEnabled"] = @(_dndEnabled);
+        dict[@"ringSoundEnabled"] = @(_ringSoundEnabled);
+        dict[@"notifSoundEnabled"] = @(_notifSoundEnabled);
+        dict[@"hidePreviewsEnabled"] = @(_hidePreviewsEnabled);
+        dict[@"ringSoundName"] = _ringSoundName ?: @"Glass";
+        if (_pausedUntilMs > 0) {
+            dict[@"pausedUntilMs"] = @(_pausedUntilMs);
+        }
         if (self.isPaired) {
             dict[@"pairedDeviceId"] = self.pairedDeviceId;
             dict[@"pairedDeviceName"] = self.pairedDeviceName ?: @"Android Phone";

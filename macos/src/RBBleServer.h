@@ -10,6 +10,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (instancetype)initWithRouter:(RBEventRouter *)router;
 - (void)start;
+- (void)ensureAdvertisingAfterWake;
 - (void)stop;
 
 @end

@@ -55,7 +55,7 @@
     };
 
     _lanServer = [[RBLanServer alloc] initWithRouter:_router];
-    [_lanServer startWithPort:0 advertiseBonjour:YES];
+    [_lanServer startWithPreferredPort:_store.preferredLanPort advertiseBonjour:YES];
 
     _bleServer = [[RBBleServer alloc] initWithRouter:_router];
     _bleServer.onStateChangeBlock = ^(BOOL ready, NSString *statusText) {
@@ -64,6 +64,11 @@
         if (s) [s->_statusBar updateBleStatusText:statusText];
     };
     [_bleServer start];
+
+    [[[NSWorkspace sharedWorkspace] notificationCenter] addObserver:self
+                                                           selector:@selector(handleSystemDidWake:)
+                                                               name:NSWorkspaceDidWakeNotification
+                                                             object:nil];
 
     _updater = [[RBUpdater alloc] initWithCurrentVersion:nil];
 
@@ -82,9 +87,20 @@
     };
     _statusBar.onUnpairAction = ^{
         __strong typeof(weakSelf) s = weakSelf;
-        if (!s) return;
-        [s->_store clearPairing];
-        [s->_statusBar refreshIcon];
+        if (!s || !s->_store.isPaired) return;
+        NSString *devName = s->_store.pairedDeviceName ?: @"this phone";
+        NSAlert *alert = [[NSAlert alloc] init];
+        alert.alertStyle = NSAlertStyleWarning;
+        alert.messageText = [NSString stringWithFormat:@"Unpair %@?", devName];
+        alert.informativeText = @"You will need to pair again to receive incoming calls and notifications on this Mac.";
+        [alert addButtonWithTitle:@"Unpair"];
+        [alert addButtonWithTitle:@"Cancel"];
+        [NSApp activateIgnoringOtherApps:YES];
+        if ([alert runModal] == NSAlertFirstButtonReturn) {
+            [s->_store clearPairing];
+            [s->_statusBar refreshIcon];
+        }
+        malloc_zone_pressure_relief(NULL, 0);
     };
     _statusBar.onDismissActiveCallAction = ^{
         __strong typeof(weakSelf) s = weakSelf;
@@ -104,7 +120,9 @@
         demo.callerNumber = @"+1 (555) 019-2834";
         demo.transport = RBTransportKindWiFi;
         demo.timestampMs = [RBProtocol currentTimeMillis];
-        [s->_callBanner showRingingEvent:demo playSound:s->_store.ringSoundEnabled];
+        [s->_callBanner showRingingEvent:demo
+                               playSound:s->_store.ringSoundEnabled
+                               soundName:s->_store.ringSoundName];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             if (s->_router.activeCall == nil) {
                 [s->_callBanner dismiss];
@@ -124,7 +142,9 @@
         demo.title = @"Alice Smith";
         demo.text = @"Hey! RingBar macOS notifications are working.";
         demo.timestampMs = [RBProtocol currentTimeMillis];
-        [s->_notifier postNotificationEvent:demo];
+        [s->_notifier postNotificationEvent:demo
+                                  playSound:s->_store.notifSoundEnabled
+                               hidePreviews:s->_store.hidePreviewsEnabled];
     };
     _statusBar.onOpenNotifSettingsAction = ^{
         __strong typeof(weakSelf) s = weakSelf;
@@ -184,8 +204,23 @@
     });
 }
 
+- (void)handleSystemDidWake:(NSNotification *)notification {
+    (void)notification;
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) s = weakSelf;
+        if (!s) return;
+        [s->_lanServer ensureListeningAfterWake];
+        [s->_bleServer ensureAdvertisingAfterWake];
+        [s->_statusBar syncPauseExpiryTimer];
+        [s->_statusBar refreshIcon];
+    });
+}
+
 - (void)applicationWillTerminate:(NSNotification *)notification {
     (void)notification;
+    [[[NSWorkspace sharedWorkspace] notificationCenter] removeObserver:self];
     [_callBanner dismiss];
     [_lanServer stop];
     [_bleServer stop];
@@ -210,8 +245,10 @@
 
 - (void)eventRouter:(RBEventRouter *)router didReceiveCallEvent:(RBEvent *)event {
     (void)router;
+    int64_t nowMs = [RBProtocol currentTimeMillis];
+    [_store clearExpiredPauseAtMs:nowMs];
     [_statusBar refreshIcon];
-    if (_store.dndEnabled) {
+    if ([_store isAlertsPausedAtMs:nowMs]) {
         if (event.callState != RBCallStateRinging) {
             [_callBanner dismiss];
         }
@@ -219,11 +256,15 @@
     }
 
     if (event.callState == RBCallStateRinging) {
-        [_callBanner showRingingEvent:event playSound:_store.ringSoundEnabled];
+        [_callBanner showRingingEvent:event
+                            playSound:_store.ringSoundEnabled
+                            soundName:_store.ringSoundName];
     } else {
         [_callBanner dismiss];
         if (event.callState == RBCallStateMissed) {
-            [_notifier postMissedCallEvent:event];
+            [_notifier postMissedCallEvent:event
+                                 playSound:_store.notifSoundEnabled
+                              hidePreviews:_store.hidePreviewsEnabled];
         }
     }
 }
@@ -234,8 +275,14 @@
         [_notifier removeNotificationWithKey:(event.notifKey.length > 0 ? event.notifKey : event.eventId)];
         return;
     }
-    if (_store.dndEnabled) return;
-    [_notifier postNotificationEvent:event];
+    int64_t nowMs = [RBProtocol currentTimeMillis];
+    if ([_store clearExpiredPauseAtMs:nowMs]) {
+        [_statusBar refreshIcon];
+    }
+    if ([_store isAlertsPausedAtMs:nowMs]) return;
+    [_notifier postNotificationEvent:event
+                           playSound:_store.notifSoundEnabled
+                        hidePreviews:_store.hidePreviewsEnabled];
 }
 
 - (void)eventRouter:(RBEventRouter *)router didReceivePing:(RBEvent *)event {

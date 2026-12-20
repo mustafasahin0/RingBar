@@ -12,12 +12,7 @@ import android.telephony.TelephonyManager;
 
 import com.ringbar.android.transport.TransportManager;
 
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-
 public final class CallStateReceiver extends BroadcastReceiver {
-
-    private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
 
     @Override
     @SuppressWarnings("deprecation")
@@ -43,7 +38,8 @@ public final class CallStateReceiver extends BroadcastReceiver {
         final Context appCtx = context.getApplicationContext();
         final PendingResult pendingResult = goAsync();
 
-        WORKER.execute(() -> {
+        TransportManager tm = TransportManager.getInstance(appCtx);
+        tm.executeAsync(() -> {
             try {
                 String resolvedName = "";
                 if (parsedState == CallStateTracker.PhoneState.RINGING
@@ -51,7 +47,6 @@ public final class CallStateReceiver extends BroadcastReceiver {
                     resolvedName = resolveContactName(appCtx, rawNumber.trim());
                 }
 
-                TransportManager tm = TransportManager.getInstance(appCtx);
                 long now = System.currentTimeMillis();
                 CallStateTracker.CallTransition transition = tm.getCallStateTracker()
                         .onPhoneState(parsedState, rawNumber, resolvedName, now);

@@ -44,7 +44,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 public final class MainActivity extends Activity {
 
@@ -64,6 +66,8 @@ public final class MainActivity extends Activity {
     private Switch swNotifs;
     private Switch swAppFilter;
     private Button btnChooseApps;
+    private Switch swScreenOffOnly;
+    private Switch swSkipSilent;
     private Switch swBle;
 
     private Button btnPermNotif;
@@ -87,7 +91,14 @@ public final class MainActivity extends Activity {
     private String currentVersionTag = "v1.0.0";
     private String availableUpdateTag = null;
     private boolean checkingUpdates = false;
-    private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService updateExecutor = createTimeoutExecutor();
+
+    private static ExecutorService createTimeoutExecutor() {
+        ThreadPoolExecutor exec = new ThreadPoolExecutor(
+                0, 1, 15L, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+        exec.allowCoreThreadTimeOut(true);
+        return exec;
+    }
 
     private boolean scanning = false;
     private final Map<String, DiscoveredEntry> discoveredMacs = new LinkedHashMap<>();
@@ -152,6 +163,8 @@ public final class MainActivity extends Activity {
         swNotifs = findViewById(R.id.sw_notifs);
         swAppFilter = findViewById(R.id.sw_app_filter);
         btnChooseApps = findViewById(R.id.btn_choose_apps);
+        swScreenOffOnly = findViewById(R.id.sw_screen_off_only);
+        swSkipSilent = findViewById(R.id.sw_skip_silent);
         swBle = findViewById(R.id.sw_ble);
 
         btnPermNotif = findViewById(R.id.btn_perm_notif);
@@ -195,6 +208,12 @@ public final class MainActivity extends Activity {
 
         btnChooseApps.setOnClickListener(v -> openAppPickerDialog(false));
 
+        swScreenOffOnly.setChecked(store.isScreenOffOnlyEnabled());
+        swScreenOffOnly.setOnCheckedChangeListener((btn, checked) -> store.setScreenOffOnlyEnabled(checked));
+
+        swSkipSilent.setChecked(store.isSkipSilentNotifsEnabled());
+        swSkipSilent.setOnCheckedChangeListener((btn, checked) -> store.setSkipSilentNotifsEnabled(checked));
+
         swBle.setChecked(store.isBleFallbackEnabled());
         swBle.setOnCheckedChangeListener((btn, checked) -> store.setBleFallbackEnabled(checked));
 
@@ -212,10 +231,19 @@ public final class MainActivity extends Activity {
         });
 
         btnUnpair.setOnClickListener(v -> {
-            store.clearPairing();
-            transport.getLanTransport().closePooledSocket();
-            refreshUi();
-            Toast.makeText(this, "Unpaired", Toast.LENGTH_SHORT).show();
+            PairingStore.PairedMac paired = store.getPairedMac();
+            String macName = (paired != null && paired.macName != null) ? paired.macName : "this Mac";
+            new AlertDialog.Builder(this)
+                    .setTitle("Unpair " + macName + "?")
+                    .setMessage("You will need to pair again to forward incoming calls and notifications.")
+                    .setPositiveButton("Unpair", (d, which) -> {
+                        store.clearPairing();
+                        transport.getLanTransport().closePooledSocket();
+                        refreshUi();
+                        Toast.makeText(this, "Unpaired", Toast.LENGTH_SHORT).show();
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
         });
 
         btnPermNotif.setOnClickListener(v ->
@@ -333,6 +361,10 @@ public final class MainActivity extends Activity {
         swAppFilter.setEnabled(notifsOn);
         btnChooseApps.setEnabled(notifsOn);
         btnChooseApps.setAlpha(notifsOn ? 1.0f : 0.45f);
+        swScreenOffOnly.setEnabled(notifsOn);
+        swScreenOffOnly.setAlpha(notifsOn ? 1.0f : 0.45f);
+        swSkipSilent.setEnabled(notifsOn);
+        swSkipSilent.setAlpha(notifsOn ? 1.0f : 0.45f);
 
         if (!filterOn) {
             btnChooseApps.setText("Choose Apps… (All apps)");

@@ -1,5 +1,7 @@
 #import "RBStatusBar.h"
+#import "RBCallBanner.h"
 #import <ServiceManagement/ServiceManagement.h>
+#include <malloc/malloc.h>
 
 @interface RBStatusBar () <NSMenuDelegate>
 @end
@@ -13,6 +15,15 @@
     NSStatusItem *_statusItem;
     NSMenu *_menu;
     NSString *_bleStatusText;
+    NSTimer *_pauseExpiryTimer;
+    BOOL _hasCachedIconState;
+    BOOL _cachedIconRinging;
+    BOOL _cachedIconPaused;
+}
+
+- (void)dealloc {
+    [_pauseExpiryTimer invalidate];
+    _pauseExpiryTimer = nil;
 }
 
 - (instancetype)initWithRouter:(RBEventRouter *)router
@@ -33,9 +44,38 @@
         _menu = [[NSMenu alloc] initWithTitle:@"RingBar"];
         _menu.delegate = self;
         _statusItem.menu = _menu;
+        [self syncPauseExpiryTimer];
         [self refreshIcon];
     }
     return self;
+}
+
+- (void)syncPauseExpiryTimer {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self syncPauseExpiryTimer]; });
+        return;
+    }
+    [_pauseExpiryTimer invalidate];
+    _pauseExpiryTimer = nil;
+
+    int64_t nowMs = [RBProtocol currentTimeMillis];
+    [_router.store clearExpiredPauseAtMs:nowMs];
+    int64_t remSec = [_router.store remainingPauseSecondsAtMs:nowMs];
+    if (remSec <= 0) return;
+
+    __weak typeof(self) weakSelf = self;
+    NSTimer *t = [NSTimer scheduledTimerWithTimeInterval:(NSTimeInterval)remSec + 1.0
+                                                 repeats:NO
+                                                   block:^(NSTimer * _Nonnull timer) {
+        (void)timer;
+        __strong typeof(weakSelf) s = weakSelf;
+        if (!s) return;
+        s->_pauseExpiryTimer = nil;
+        [s->_router.store clearExpiredPauseAtMs:[RBProtocol currentTimeMillis]];
+        [s refreshIcon];
+    }];
+    t.tolerance = MIN(30.0, (NSTimeInterval)remSec * 0.25);
+    _pauseExpiryTimer = t;
 }
 
 - (void)updateBleStatusText:(NSString *)statusText {
@@ -92,8 +132,18 @@
     NSStatusBarButton *btn = _statusItem.button;
     if (!btn) return;
 
+    int64_t nowMs = [RBProtocol currentTimeMillis];
+    [_router.store clearExpiredPauseAtMs:nowMs];
+
     BOOL ringing = (_router.activeCall != nil);
-    BOOL paused = _router.store.dndEnabled;
+    BOOL paused = [_router.store isAlertsPausedAtMs:nowMs];
+    if (_hasCachedIconState && _cachedIconRinging == ringing && _cachedIconPaused == paused) {
+        return;
+    }
+    _hasCachedIconState = YES;
+    _cachedIconRinging = ringing;
+    _cachedIconPaused = paused;
+
     NSString *desc = @"RingBar";
     if (ringing) {
         desc = @"RingBar — Incoming Call";
@@ -125,6 +175,12 @@
     [menu removeAllItems];
 
     RBStore *store = _router.store;
+    int64_t nowMs = [RBProtocol currentTimeMillis];
+    if ([store clearExpiredPauseAtMs:nowMs]) {
+        [self refreshIcon];
+    }
+    BOOL hidePreviews = store.hidePreviewsEnabled;
+    int64_t remPauseSec = [store remainingPauseSecondsAtMs:nowMs];
     NSString *statusTitle = nil;
     if (store.isPaired) {
         NSDate *seen = _router.lastSeenDate;
@@ -183,6 +239,32 @@
     }
 
     NSArray<RBEvent *> *history = _router.recentHistory;
+    if (!hidePreviews && history.count > 0) {
+        NSUInteger scanLimit = MIN(history.count, (NSUInteger)5);
+        for (NSUInteger i = 0; i < scanLimit; i++) {
+            RBEvent *ev = history[i];
+            if (ev.type != RBEventTypeNotification || ev.notifAction != RBNotifActionPosted) continue;
+            if ((nowMs - ev.timestampMs) > 300000LL) continue;
+            NSString *combined = (ev.title.length > 0 && ev.text.length > 0)
+                ? [NSString stringWithFormat:@"%@ %@", ev.title, ev.text]
+                : (ev.text.length > 0 ? ev.text : ev.title);
+            NSString *code = [RBProtocol extractVerificationCodeFromText:combined];
+            if (code.length > 0) {
+                [menu addItem:[NSMenuItem separatorItem]];
+                NSString *app = ev.appName.length > 0 ? ev.appName : @"Android";
+                NSString *codeTitle = [NSString stringWithFormat:@"Copy Code: %@ (%@)",
+                                       code, [self truncate:app maxLen:18]];
+                NSMenuItem *codeItem = [[NSMenuItem alloc] initWithTitle:codeTitle
+                                                                  action:@selector(handleCopyHistoryItem:)
+                                                           keyEquivalent:@""];
+                codeItem.target = self;
+                codeItem.representedObject = code;
+                [menu addItem:codeItem];
+                break;
+            }
+        }
+    }
+
     [menu addItem:[NSMenuItem separatorItem]];
     if (history.count == 0) {
         NSMenuItem *emptyItem = [[NSMenuItem alloc] initWithTitle:@"No recent alerts" action:nil keyEquivalent:@""];
@@ -193,22 +275,41 @@
         for (NSUInteger i = 0; i < count; i++) {
             RBEvent *ev = history[i];
             NSString *line = nil;
+            NSString *copyPayload = nil;
             if (ev.type == RBEventTypeCall) {
                 NSString *prefix = (ev.callState == RBCallStateMissed) ? @"Missed Call: " : @"Call: ";
-                line = [prefix stringByAppendingString:[ev displayCallerLabel]];
+                if (hidePreviews) {
+                    line = [prefix stringByAppendingString:@"(hidden)"];
+                } else {
+                    line = [prefix stringByAppendingString:[ev displayCallerLabel]];
+                    copyPayload = (ev.callerNumber.length > 0) ? ev.callerNumber : [ev displayCallerLabel];
+                }
             } else {
                 NSString *app = ev.appName.length > 0 ? ev.appName : @"Android";
-                NSString *body = ev.title.length > 0 ? ev.title : ev.text;
-                if (ev.title.length > 0 && ev.text.length > 0) {
-                    body = [NSString stringWithFormat:@"%@ — %@", ev.title, ev.text];
+                if (hidePreviews) {
+                    line = [NSString stringWithFormat:@"%@: Notification (hidden)", app];
+                } else {
+                    NSString *body = ev.title.length > 0 ? ev.title : ev.text;
+                    if (ev.title.length > 0 && ev.text.length > 0) {
+                        body = [NSString stringWithFormat:@"%@ — %@", ev.title, ev.text];
+                    }
+                    line = [NSString stringWithFormat:@"%@: %@", app, body];
+                    NSString *combined = (ev.title.length > 0 && ev.text.length > 0)
+                        ? [NSString stringWithFormat:@"%@ %@", ev.title, ev.text]
+                        : (ev.text.length > 0 ? ev.text : ev.title);
+                    NSString *code = [RBProtocol extractVerificationCodeFromText:combined];
+                    copyPayload = (code.length > 0) ? code : body;
                 }
-                line = [NSString stringWithFormat:@"%@: %@", app, body];
             }
             NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:[self truncate:line maxLen:48]
-                                                          action:@selector(handleCopyHistoryItem:)
+                                                          action:(copyPayload.length > 0 ? @selector(handleCopyHistoryItem:) : nil)
                                                    keyEquivalent:@""];
-            item.target = self;
-            item.representedObject = line;
+            if (copyPayload.length > 0) {
+                item.target = self;
+                item.representedObject = copyPayload;
+            } else {
+                item.enabled = NO;
+            }
             [menu addItem:item];
         }
 
@@ -228,12 +329,59 @@
     dndItem.state = store.dndEnabled ? NSControlStateValueOn : NSControlStateValueOff;
     [menu addItem:dndItem];
 
-    NSMenuItem *soundItem = [[NSMenuItem alloc] initWithTitle:@"Play Sound on Incoming Call"
-                                                       action:@selector(handleToggleRingSound:)
-                                                keyEquivalent:@""];
-    soundItem.target = self;
-    soundItem.state = store.ringSoundEnabled ? NSControlStateValueOn : NSControlStateValueOff;
-    [menu addItem:soundItem];
+    NSString *hourPauseTitle = @"Pause for 1 Hour";
+    if (remPauseSec > 0) {
+        int64_t mins = MAX(1LL, (remPauseSec + 59LL) / 60LL);
+        hourPauseTitle = [NSString stringWithFormat:@"Paused (%lldm left) — Resume", mins];
+    }
+    NSMenuItem *hourPauseItem = [[NSMenuItem alloc] initWithTitle:hourPauseTitle
+                                                           action:@selector(handleToggleOneHourPause:)
+                                                    keyEquivalent:@""];
+    hourPauseItem.target = self;
+    hourPauseItem.state = (remPauseSec > 0) ? NSControlStateValueOn : NSControlStateValueOff;
+    [menu addItem:hourPauseItem];
+
+    NSMenuItem *privacyItem = [[NSMenuItem alloc] initWithTitle:@"Hide Notification Previews"
+                                                         action:@selector(handleToggleHidePreviews:)
+                                                  keyEquivalent:@""];
+    privacyItem.target = self;
+    privacyItem.state = hidePreviews ? NSControlStateValueOn : NSControlStateValueOff;
+    [menu addItem:privacyItem];
+
+    NSMenuItem *soundRootItem = [[NSMenuItem alloc] initWithTitle:@"Sound & Alerts" action:nil keyEquivalent:@""];
+    NSMenu *soundMenu = [[NSMenu alloc] initWithTitle:@"Sound & Alerts"];
+
+    NSMenuItem *callSoundItem = [[NSMenuItem alloc] initWithTitle:@"Play Sound on Incoming Call"
+                                                           action:@selector(handleToggleRingSound:)
+                                                    keyEquivalent:@""];
+    callSoundItem.target = self;
+    callSoundItem.state = store.ringSoundEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    [soundMenu addItem:callSoundItem];
+
+    NSMenuItem *ringtoneRootItem = [[NSMenuItem alloc] initWithTitle:@"Call Ringtone" action:nil keyEquivalent:@""];
+    NSMenu *ringtoneMenu = [[NSMenu alloc] initWithTitle:@"Call Ringtone"];
+    NSString *currentTone = store.ringSoundName;
+    for (NSString *toneName in [RBStore availableRingSoundNames]) {
+        NSMenuItem *toneItem = [[NSMenuItem alloc] initWithTitle:toneName
+                                                          action:@selector(handleSelectRingSound:)
+                                                   keyEquivalent:@""];
+        toneItem.target = self;
+        toneItem.representedObject = toneName;
+        toneItem.state = [toneName isEqualToString:currentTone] ? NSControlStateValueOn : NSControlStateValueOff;
+        [ringtoneMenu addItem:toneItem];
+    }
+    ringtoneRootItem.submenu = ringtoneMenu;
+    [soundMenu addItem:ringtoneRootItem];
+
+    NSMenuItem *notifSoundItem = [[NSMenuItem alloc] initWithTitle:@"Play Sound on App Notifications"
+                                                            action:@selector(handleToggleNotifSound:)
+                                                     keyEquivalent:@""];
+    notifSoundItem.target = self;
+    notifSoundItem.state = store.notifSoundEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    [soundMenu addItem:notifSoundItem];
+
+    soundRootItem.submenu = soundMenu;
+    [menu addItem:soundRootItem];
 
     if (@available(macOS 13.0, *)) {
         NSMenuItem *loginItem = [[NSMenuItem alloc] initWithTitle:@"Launch at Login"
@@ -259,7 +407,7 @@
     [menu addItem:pairItem];
 
     if (store.isPaired) {
-        NSMenuItem *unpairItem = [[NSMenuItem alloc] initWithTitle:@"Unpair Phone"
+        NSMenuItem *unpairItem = [[NSMenuItem alloc] initWithTitle:@"Unpair Phone…"
                                                             action:@selector(handleUnpair:)
                                                      keyEquivalent:@""];
         unpairItem.target = self;
@@ -310,6 +458,14 @@
     [menu addItem:quitItem];
 }
 
+- (void)menuDidClose:(NSMenu *)menu {
+    (void)menu;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(250 * NSEC_PER_MSEC)),
+                   dispatch_get_main_queue(), ^{
+        malloc_zone_pressure_relief(NULL, 0);
+    });
+}
+
 - (void)handleCopyHistoryItem:(NSMenuItem *)sender {
     NSString *text = [sender.representedObject isKindOfClass:[NSString class]] ? sender.representedObject : nil;
     if (text.length > 0) {
@@ -332,12 +488,42 @@
 - (void)handleToggleDnd:(id)sender {
     (void)sender;
     _router.store.dndEnabled = !_router.store.dndEnabled;
+    [self syncPauseExpiryTimer];
     [self refreshIcon];
+}
+
+- (void)handleToggleOneHourPause:(id)sender {
+    (void)sender;
+    int64_t nowMs = [RBProtocol currentTimeMillis];
+    if ([_router.store remainingPauseSecondsAtMs:nowMs] > 0) {
+        [_router.store resumeAlerts];
+    } else {
+        [_router.store pauseForSeconds:3600 fromMs:nowMs];
+    }
+    [self syncPauseExpiryTimer];
+    [self refreshIcon];
+}
+
+- (void)handleToggleHidePreviews:(id)sender {
+    (void)sender;
+    _router.store.hidePreviewsEnabled = !_router.store.hidePreviewsEnabled;
 }
 
 - (void)handleToggleRingSound:(id)sender {
     (void)sender;
     _router.store.ringSoundEnabled = !_router.store.ringSoundEnabled;
+}
+
+- (void)handleToggleNotifSound:(id)sender {
+    (void)sender;
+    _router.store.notifSoundEnabled = !_router.store.notifSoundEnabled;
+}
+
+- (void)handleSelectRingSound:(NSMenuItem *)sender {
+    NSString *tone = [sender.representedObject isKindOfClass:[NSString class]] ? sender.representedObject : nil;
+    if (tone.length == 0) return;
+    _router.store.ringSoundName = tone;
+    [RBCallBanner previewSystemSoundNamed:tone];
 }
 
 - (void)handleToggleLaunchAtLogin:(id)sender {

@@ -1,4 +1,6 @@
 #import "RBProtocol.h"
+#include <ctype.h>
+#include <string.h>
 
 const uint8_t kRBProtocolVersion = 0x01;
 const NSUInteger kRBMaxPacketLength = 65536;
@@ -261,6 +263,116 @@ static NSString *RBStringField(NSDictionary *dict, NSString *key) {
 
 + (int64_t)currentTimeMillis {
     return (int64_t)([[NSDate date] timeIntervalSince1970] * 1000.0);
+}
+
+static BOOL RBContainsKeywordToken(const char *haystack, const char *kw) {
+    size_t kwLen = strlen(kw);
+    const char *p = haystack;
+    while ((p = strcasestr(p, kw)) != NULL) {
+        BOOL leftOk = (p == haystack) || !isalnum((unsigned char)p[-1]);
+        BOOL rightOk = (p[kwLen] == '\0') || !isalnum((unsigned char)p[kwLen]);
+        if (leftOk && rightOk) return YES;
+        p += kwLen;
+    }
+    return NO;
+}
+
++ (nullable NSString *)extractVerificationCodeFromText:(nullable NSString *)text {
+    if (text.length < 4) return nil;
+    const char *s = text.UTF8String;
+    if (!s) return nil;
+
+    static const char *const kKeywords[] = {
+        "code", "otp", "pin", "passcode", "verification", "verify",
+        "2fa", "login", "security", "token", "one-time", "one time",
+        "confirm", "sign-in", "sign in"
+    };
+    BOOL hasKeyword = NO;
+    size_t kwCount = sizeof(kKeywords) / sizeof(kKeywords[0]);
+    for (size_t k = 0; k < kwCount; k++) {
+        if (RBContainsKeywordToken(s, kKeywords[k])) {
+            hasKeyword = YES;
+            break;
+        }
+    }
+    if (!hasKeyword) return nil;
+
+    size_t len = strlen(s);
+    char bestCode[16] = {0};
+    int bestScore = 0;
+
+    size_t i = 0;
+    while (i < len) {
+        if (!isdigit((unsigned char)s[i])) {
+            i++;
+            continue;
+        }
+
+        BOOL leftBad = NO;
+        if (i > 0) {
+            unsigned char prev = (unsigned char)s[i - 1];
+            if (isalnum(prev) || prev == '$' || prev == '.' || prev == '/') {
+                leftBad = YES;
+            }
+        }
+
+        size_t j = i;
+        while (j < len && isdigit((unsigned char)s[j])) j++;
+        size_t dLen = j - i;
+
+        // Check for split 6-digit codes like "123-456" or "123 456"
+        char cand[16] = {0};
+        size_t candLen = 0;
+        size_t endIdx = j;
+
+        if (!leftBad && dLen == 3 && (j + 4 <= len) && (s[j] == '-' || s[j] == ' ') &&
+            isdigit((unsigned char)s[j + 1]) && isdigit((unsigned char)s[j + 2]) && isdigit((unsigned char)s[j + 3]) &&
+            (j + 4 == len || !isdigit((unsigned char)s[j + 4]))) {
+            memcpy(cand, s + i, 3);
+            memcpy(cand + 3, s + j + 1, 3);
+            cand[6] = '\0';
+            candLen = 6;
+            endIdx = j + 4;
+        } else if (!leftBad && dLen >= 4 && dLen <= 8) {
+            memcpy(cand, s + i, dLen);
+            cand[dLen] = '\0';
+            candLen = dLen;
+            endIdx = j;
+        }
+
+        if (candLen >= 4 && candLen <= 8) {
+            BOOL rightBad = NO;
+            if (endIdx < len) {
+                unsigned char next = (unsigned char)s[endIdx];
+                if (isalnum(next) || next == '%' || next == '/') {
+                    rightBad = YES;
+                } else if (next == '.' && endIdx + 1 < len && isdigit((unsigned char)s[endIdx + 1])) {
+                    rightBad = YES;
+                }
+            }
+            if (!rightBad) {
+                int score = 0;
+                if (candLen == 6) {
+                    score = 3;
+                } else if (candLen == 5 || candLen == 7 || candLen == 8) {
+                    score = 2;
+                } else if (candLen == 4) {
+                    int val = (cand[0] - '0') * 1000 + (cand[1] - '0') * 100 + (cand[2] - '0') * 10 + (cand[3] - '0');
+                    if (val < 1900 || val > 2099) {
+                        score = 1;
+                    }
+                }
+                if (score > bestScore) {
+                    bestScore = score;
+                    strlcpy(bestCode, cand, sizeof(bestCode));
+                }
+            }
+        }
+
+        i = endIdx;
+    }
+
+    return (bestScore > 0 && bestCode[0] != '\0') ? [NSString stringWithUTF8String:bestCode] : nil;
 }
 
 @end

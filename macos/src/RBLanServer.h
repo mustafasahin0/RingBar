@@ -11,6 +11,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (instancetype)initWithRouter:(RBEventRouter *)router;
 - (BOOL)startWithPort:(uint16_t)port advertiseBonjour:(BOOL)advertiseBonjour;
+- (BOOL)startWithPreferredPort:(uint16_t)preferredPort advertiseBonjour:(BOOL)advertiseBonjour;
+- (void)ensureListeningAfterWake;
 - (void)stop;
 
 + (nullable NSString *)localIPv4Address;

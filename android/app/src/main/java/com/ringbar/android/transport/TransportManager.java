@@ -10,15 +10,46 @@ import com.ringbar.android.crypto.PairingStore;
 import com.ringbar.android.crypto.RingCrypto;
 import com.ringbar.android.protocol.Protocol;
 
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 public final class TransportManager {
 
     public interface DeliveryResultCallback {
         void onResult(boolean success, String transportUsed);
+    }
+
+    /**
+     * Pure, testable away-from-Mac reachability backoff: avoids burning WakeLock + mDNS + BLE
+     * scans on notification bursts when the Mac is asleep/out-of-range, while always letting
+     * high-priority incoming calls and Wi-Fi reconnects punch straight through.
+     */
+    public static final class ReachabilityBackoff {
+        public static final long BACKOFF_MS = 25_000L;
+        private long backoffUntilMs = 0L;
+        private boolean failedOnWifi = false;
+
+        public synchronized boolean shouldSkip(boolean highPriority, boolean currentlyOnWifi, long nowMs) {
+            if (highPriority) {
+                return false;
+            }
+            if (backoffUntilMs > 0L && !failedOnWifi && currentlyOnWifi) {
+                backoffUntilMs = 0L;
+                return false;
+            }
+            return nowMs < backoffUntilMs;
+        }
+
+        public synchronized void recordSuccess() {
+            backoffUntilMs = 0L;
+            failedOnWifi = false;
+        }
+
+        public synchronized void recordFailure(long nowMs, boolean wasOnWifi) {
+            backoffUntilMs = nowMs + BACKOFF_MS;
+            failedOnWifi = wasOnWifi;
+        }
     }
 
     private static volatile TransportManager instance;
@@ -28,8 +59,9 @@ public final class TransportManager {
     private final LanTransport lanTransport;
     private final BleTransport bleTransport;
     private final CallStateTracker callStateTracker;
-    private final ExecutorService sendExecutor;
-    private final ScheduledExecutorService idleCloser;
+    private final ScheduledThreadPoolExecutor worker;
+    private final ReachabilityBackoff reachabilityBackoff;
+    private ScheduledFuture<?> idleCloseFuture;
 
     private TransportManager(Context context) {
         this.appContext = context.getApplicationContext();
@@ -37,8 +69,11 @@ public final class TransportManager {
         this.lanTransport = new LanTransport();
         this.bleTransport = new BleTransport();
         this.callStateTracker = new CallStateTracker();
-        this.sendExecutor = Executors.newSingleThreadExecutor();
-        this.idleCloser = Executors.newSingleThreadScheduledExecutor();
+        this.reachabilityBackoff = new ReachabilityBackoff();
+        this.worker = new ScheduledThreadPoolExecutor(1);
+        this.worker.setKeepAliveTime(30, TimeUnit.SECONDS);
+        this.worker.allowCoreThreadTimeOut(true);
+        this.worker.setRemoveOnCancelPolicy(true);
     }
 
     public static TransportManager getInstance(Context context) {
@@ -79,15 +114,19 @@ public final class TransportManager {
         return model;
     }
 
+    public void executeAsync(Runnable task) {
+        worker.execute(task);
+    }
+
     public void dispatchCallEvent(String eventId, String state, String number, String name, long tsMs, Runnable onDone) {
         if (!store.isForwardCallsEnabled()) {
             if (onDone != null) onDone.run();
             return;
         }
-        sendExecutor.execute(() -> {
+        worker.execute(() -> {
             try {
                 byte[] json = Protocol.buildCallEventJson(eventId, state, number, name, tsMs);
-                sendEventInternal(json);
+                sendEventInternal(json, true);
             } catch (Exception ignored) {
             } finally {
                 if (onDone != null) onDone.run();
@@ -98,22 +137,22 @@ public final class TransportManager {
     public void dispatchNotificationEvent(String eventId, String notifKey, String action, String appName,
                                           String pkg, String title, String text, long tsMs) {
         if (!store.isForwardNotificationsEnabled()) return;
-        sendExecutor.execute(() -> {
+        worker.execute(() -> {
             try {
                 byte[] json = Protocol.buildNotificationEventJson(eventId, notifKey, action, appName, pkg, title, text, tsMs);
-                sendEventInternal(json);
+                sendEventInternal(json, false);
             } catch (Exception ignored) {
             }
         });
     }
 
     public void sendTestPing(DeliveryResultCallback callback) {
-        sendExecutor.execute(() -> {
+        worker.execute(() -> {
             String transport = null;
             try {
                 long now = System.currentTimeMillis();
                 byte[] json = Protocol.buildPingEventJson("ping-" + now, now);
-                transport = sendEventInternal(json);
+                transport = sendEventInternal(json, true);
             } catch (Exception ignored) {
             }
             if (callback != null) {
@@ -123,7 +162,7 @@ public final class TransportManager {
     }
 
     public void pairViaLan(String host, int port, LanTransport.PairingCallback callback) {
-        sendExecutor.execute(() -> {
+        worker.execute(() -> {
             String androidId = store.getOrCreateAndroidId();
             lanTransport.pairOverTcp(host, port, androidId, getLocalDeviceName(), new LanTransport.PairingCallback() {
                 @Override
@@ -137,6 +176,7 @@ public final class TransportManager {
                     if (approved) {
                         store.savePairing(macId, macName, encKey, macKey, host, port);
                         store.recordDelivery("Wi-Fi");
+                        reachabilityBackoff.recordSuccess();
                     }
                     callback.onCompleted(approved, macId, macName, encKey, macKey, error);
                 }
@@ -145,7 +185,7 @@ public final class TransportManager {
     }
 
     public void pairViaBle(BluetoothDevice device, LanTransport.PairingCallback callback) {
-        sendExecutor.execute(() -> {
+        worker.execute(() -> {
             String androidId = store.getOrCreateAndroidId();
             bleTransport.pairOverBle(appContext, device, androidId, getLocalDeviceName(), new LanTransport.PairingCallback() {
                 @Override
@@ -159,6 +199,7 @@ public final class TransportManager {
                     if (approved) {
                         store.savePairing(macId, macName, encKey, macKey, null, 0);
                         store.recordDelivery("Bluetooth");
+                        reachabilityBackoff.recordSuccess();
                     }
                     callback.onCompleted(approved, macId, macName, encKey, macKey, error);
                 }
@@ -170,9 +211,14 @@ public final class TransportManager {
      * Core event-driven delivery: Wi-Fi LAN first (cached IP -> mDNS refresh),
      * automatic Bluetooth LE fallback when Wi-Fi fails or on cellular.
      */
-    private String sendEventInternal(byte[] eventJson) {
+    private String sendEventInternal(byte[] eventJson, boolean highPriority) {
         PairingStore.PairedMac paired = store.getPairedMac();
         if (paired == null) return null;
+
+        boolean onWifi = LanTransport.isOnWifi(appContext);
+        if (reachabilityBackoff.shouldSkip(highPriority, onWifi, System.currentTimeMillis())) {
+            return null;
+        }
 
         PowerManager.WakeLock wakeLock = acquireShortWakeLock();
         try {
@@ -181,13 +227,14 @@ public final class TransportManager {
                     Protocol.MSG_ENCRYPTED_EVENT, androidId, eventJson, paired.encKey, paired.macKey, null);
 
             // 1. Primary path: Local Wi-Fi (cached endpoint first, then quick mDNS lookup)
-            if (LanTransport.isOnWifi(appContext)) {
+            if (onWifi) {
                 String cachedHost = store.getLastHost();
                 int cachedPort = store.getLastPort();
                 if (cachedHost != null && cachedPort > 0) {
                     if (lanTransport.sendEncryptedEvent(cachedHost, cachedPort, wirePacket, paired.encKey, paired.macKey)) {
                         scheduleSocketIdleClose();
                         store.recordDelivery("Wi-Fi");
+                        reachabilityBackoff.recordSuccess();
                         return "Wi-Fi";
                     }
                 }
@@ -198,6 +245,7 @@ public final class TransportManager {
                     if (lanTransport.sendEncryptedEvent(ep.host, ep.port, wirePacket, paired.encKey, paired.macKey)) {
                         scheduleSocketIdleClose();
                         store.recordDelivery("Wi-Fi");
+                        reachabilityBackoff.recordSuccess();
                         return "Wi-Fi";
                     }
                 }
@@ -207,19 +255,25 @@ public final class TransportManager {
             if (store.isBleFallbackEnabled() && BleTransport.hasBlePermissions(appContext)) {
                 if (bleTransport.sendEncryptedEvent(appContext, paired.bleLocalName(), wirePacket, paired.encKey, paired.macKey)) {
                     store.recordDelivery("Bluetooth");
+                    reachabilityBackoff.recordSuccess();
                     return "Bluetooth";
                 }
             }
+            reachabilityBackoff.recordFailure(System.currentTimeMillis(), onWifi);
             return null;
         } catch (Exception ignored) {
+            reachabilityBackoff.recordFailure(System.currentTimeMillis(), onWifi);
             return null;
         } finally {
             releaseWakeLock(wakeLock);
         }
     }
 
-    private void scheduleSocketIdleClose() {
-        idleCloser.schedule(lanTransport::closeIdleSocketIfExpired, 21, TimeUnit.SECONDS);
+    private synchronized void scheduleSocketIdleClose() {
+        if (idleCloseFuture != null) {
+            idleCloseFuture.cancel(false);
+        }
+        idleCloseFuture = worker.schedule(lanTransport::closeIdleSocketIfExpired, 21, TimeUnit.SECONDS);
     }
 
     private PowerManager.WakeLock acquireShortWakeLock() {

@@ -4,6 +4,7 @@ import com.ringbar.android.call.CallStateTracker;
 import com.ringbar.android.crypto.RingCrypto;
 import com.ringbar.android.protocol.Protocol;
 import com.ringbar.android.service.NotificationFilter;
+import com.ringbar.android.transport.TransportManager;
 import com.ringbar.android.update.UpdateChecker;
 
 import org.json.JSONArray;
@@ -253,5 +254,52 @@ public class ProtocolAndCallTests {
         List<NotificationFilter.AppEntry> searched = NotificationFilter.filterAndSortApps(apps, allowed, "whats");
         assertEquals(1, searched.size());
         assertEquals("com.whatsapp", searched.get(0).packageName);
+    }
+
+    @Test
+    public void testReachabilityBackoffAndHighPriorityBypass() {
+        TransportManager.ReachabilityBackoff backoff = new TransportManager.ReachabilityBackoff();
+
+        // Initially no backoff
+        assertFalse(backoff.shouldSkip(false, true, 1000L));
+
+        // After delivery failure on Wi-Fi, notifications back off for 25s
+        backoff.recordFailure(10_000L, true);
+        assertTrue(backoff.shouldSkip(false, true, 10_500L));
+        assertTrue(backoff.shouldSkip(false, true, 34_999L));
+        // Incoming calls & manual test pings ALWAYS bypass backoff
+        assertFalse(backoff.shouldSkip(true, true, 10_500L));
+        // Backoff expires cleanly after 25s
+        assertFalse(backoff.shouldSkip(false, true, 35_000L));
+
+        // Failure off Wi-Fi clears immediately when phone reconnects to Wi-Fi
+        backoff.recordFailure(50_000L, false);
+        assertTrue(backoff.shouldSkip(false, false, 51_000L));
+        assertFalse(backoff.shouldSkip(false, true, 51_000L));
+
+        // Success clears active backoff immediately
+        backoff.recordFailure(60_000L, true);
+        assertTrue(backoff.shouldSkip(false, true, 61_000L));
+        backoff.recordSuccess();
+        assertFalse(backoff.shouldSkip(false, true, 61_000L));
+    }
+
+    @Test
+    public void testSilentImportanceFiltering() {
+        // IMPORTANCE_UNSPECIFIED (-1000) is never suppressed
+        assertFalse(NotificationFilter.shouldSuppressImportance(-1000, true));
+        assertFalse(NotificationFilter.shouldSuppressImportance(-1000, false));
+
+        // IMPORTANCE_MIN (1) always suppressed
+        assertTrue(NotificationFilter.shouldSuppressImportance(NotificationFilter.IMPORTANCE_MIN, true));
+        assertTrue(NotificationFilter.shouldSuppressImportance(NotificationFilter.IMPORTANCE_MIN, false));
+
+        // IMPORTANCE_LOW (2, Android "Silent") suppressed only when skipSilent is ON
+        assertTrue(NotificationFilter.shouldSuppressImportance(NotificationFilter.IMPORTANCE_LOW, true));
+        assertFalse(NotificationFilter.shouldSuppressImportance(NotificationFilter.IMPORTANCE_LOW, false));
+
+        // IMPORTANCE_DEFAULT (3) and IMPORTANCE_HIGH (4) are never suppressed
+        assertFalse(NotificationFilter.shouldSuppressImportance(3, true));
+        assertFalse(NotificationFilter.shouldSuppressImportance(4, true));
     }
 }

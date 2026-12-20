@@ -50,6 +50,15 @@
     });
 }
 
+- (void)ensureAdvertisingAfterWake {
+    dispatch_async(_queue, ^{
+        if (!self->_peripheralManager) return;
+        if (self->_peripheralManager.state == CBManagerStatePoweredOn && self->_serviceAdded && !self->_isAdvertising) {
+            [self beginAdvertising];
+        }
+    });
+}
+
 - (void)stop {
     dispatch_async(_queue, ^{
         if (!self->_peripheralManager) return;

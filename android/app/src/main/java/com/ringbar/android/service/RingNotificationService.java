@@ -1,11 +1,12 @@
 package com.ringbar.android.service;
 
+import android.app.KeyguardManager;
 import android.app.Notification;
-import android.app.NotificationManager;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.os.Parcelable;
+import android.os.PowerManager;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 
@@ -69,6 +70,49 @@ public final class RingNotificationService extends NotificationListenerService {
         if ((flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
 
         TransportManager tm = TransportManager.getInstance(this);
+
+        // 1. Smart handling for incoming-call notifications (only reads EXTRA_TITLE while ringing)
+        boolean isCallCategory = Notification.CATEGORY_CALL.equals(notif.category);
+        if (isCallCategory && DIALER_PACKAGES.contains(pkg)) {
+            if (tm.getCallStateTracker().isRinging()) {
+                Bundle callExtras = notif.extras;
+                String callerTitle = (callExtras != null)
+                        ? extractText(callExtras.getCharSequence(Notification.EXTRA_TITLE))
+                        : "";
+                if (!callerTitle.isEmpty()) {
+                    long now = System.currentTimeMillis();
+                    CallStateTracker.CallTransition enriched = tm.getCallStateTracker()
+                            .enrichRingingFromNotification(callerTitle, now);
+                    if (enriched != null) {
+                        tm.dispatchCallEvent(enriched.eventId, enriched.wireState,
+                                enriched.number, enriched.callerName, now, null);
+                    }
+                }
+            }
+            return;
+        }
+
+        // 2. Early O(1) allowlist, ongoing, lock-state & silent-channel checks BEFORE parsing Bundle extras
+        PairingStore store = tm.getStore();
+        if (!store.isForwardNotificationsEnabled()
+                || !NotificationFilter.shouldForward(pkg, store.isAppFilterEnabled(), store.getAllowedPackagesSnapshot())) {
+            return;
+        }
+
+        if ((flags & Notification.FLAG_ONGOING_EVENT) != 0
+                || (flags & Notification.FLAG_FOREGROUND_SERVICE) != 0) {
+            return;
+        }
+
+        if (store.isScreenOffOnlyEnabled() && isPhoneUnlockedAndInteractive()) {
+            return;
+        }
+
+        if (isSuppressedImportance(sbn.getKey(), store.isSkipSilentNotifsEnabled())) {
+            return;
+        }
+
+        // 3. Only surviving notifications pay for Bundle extra parsing & string extraction
         Bundle extras = notif.extras != null ? notif.extras : Bundle.EMPTY;
         String title = extractText(extras.getCharSequence(Notification.EXTRA_TITLE));
         String text = extractText(extras.getCharSequence(Notification.EXTRA_BIG_TEXT));
@@ -86,37 +130,6 @@ public final class RingNotificationService extends NotificationListenerService {
         }
         if (title.isEmpty()) {
             title = extractText(extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE));
-        }
-
-        // Smart handling for incoming-call notifications (enriches caller name if READ_CALL_LOG denied; avoids duplicate alert)
-        boolean isCallCategory = Notification.CATEGORY_CALL.equals(notif.category);
-        if (isCallCategory && DIALER_PACKAGES.contains(pkg)) {
-            if (tm.getCallStateTracker().isRinging() && !title.isEmpty()) {
-                long now = System.currentTimeMillis();
-                CallStateTracker.CallTransition enriched = tm.getCallStateTracker()
-                        .enrichRingingFromNotification(title, now);
-                if (enriched != null) {
-                    tm.dispatchCallEvent(enriched.eventId, enriched.wireState,
-                            enriched.number, enriched.callerName, now, null);
-                }
-            }
-            return;
-        }
-
-        // Early O(1) allowlist check BEFORE ongoing/importance/text/hashing/crypto work
-        PairingStore store = tm.getStore();
-        if (!store.isForwardNotificationsEnabled()
-                || !NotificationFilter.shouldForward(pkg, store.isAppFilterEnabled(), store.getAllowedPackagesSnapshot())) {
-            return;
-        }
-
-        if ((flags & Notification.FLAG_ONGOING_EVENT) != 0
-                || (flags & Notification.FLAG_FOREGROUND_SERVICE) != 0) {
-            return;
-        }
-
-        if (isLowImportance(sbn.getKey())) {
-            return;
         }
 
         if (title.isEmpty() && text.isEmpty()) {
@@ -192,14 +205,24 @@ public final class RingNotificationService extends NotificationListenerService {
         return "";
     }
 
-    private boolean isLowImportance(String key) {
+    private boolean isPhoneUnlockedAndInteractive() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (pm == null || !pm.isInteractive()) return false;
+            KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+            return km == null || !km.isKeyguardLocked();
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private boolean isSuppressedImportance(String key, boolean skipSilent) {
         try {
             RankingMap map = getCurrentRanking();
             if (map == null) return false;
             Ranking ranking = new Ranking();
             if (map.getRanking(key, ranking)) {
-                int imp = ranking.getImportance();
-                return imp <= NotificationManager.IMPORTANCE_MIN;
+                return NotificationFilter.shouldSuppressImportance(ranking.getImportance(), skipSilent);
             }
         } catch (Exception ignored) {
         }

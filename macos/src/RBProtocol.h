@@ -85,6 +85,7 @@ typedef NS_ENUM(NSInteger, RBNotifAction) {
 + (nullable NSData *)encodeJSONObject:(NSDictionary *)json;
 + (nullable NSDictionary *)decodeJSONData:(NSData *)data;
 + (int64_t)currentTimeMillis;
++ (nullable NSString *)extractVerificationCodeFromText:(nullable NSString *)text;
 @end
 
 NS_ASSUME_NONNULL_END

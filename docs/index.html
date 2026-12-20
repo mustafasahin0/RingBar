@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RingBar — Ultra-Lightweight Android Calls &amp; Notifications on macOS (8.5 MB RAM, 0% CPU)</title>
-  <meta name="description" content="Free, open-source native macOS menu bar app (Pure Objective-C) and Android companion app (Pure Java, 42 KB APK). Live Caller ID HUD and notification mirroring over encrypted Local Wi-Fi + Bluetooth LE fallback. 8.5 MB RAM, 0.0% idle CPU." />
+  <title>RingBar — Ultra-Lightweight Android Calls &amp; Notifications on macOS (~12 MB RAM, 0% CPU)</title>
+  <meta name="description" content="Free, open-source native macOS menu bar app (Pure Objective-C) and Android companion app (Pure Java, 43 KB APK, 0 idle threads). Live Caller ID HUD and notification mirroring over encrypted Local Wi-Fi + Bluetooth LE fallback. ~12 MB RAM, 0.0% idle CPU." />
   <meta name="robots" content="index, follow" />
   <link rel="canonical" href="https://mustafasahin0.github.io/RingBar/" />
   <link rel="alternate" type="text/plain" href="llms.txt" title="LLM-friendly documentation" />
@@ -12,14 +12,14 @@
   <meta property="og:site_name" content="RingBar" />
   <meta property="og:url" content="https://mustafasahin0.github.io/RingBar/" />
   <meta property="og:title" content="RingBar — Android Calls &amp; Notifications on macOS" />
-  <meta property="og:description" content="Pure Objective-C macOS menu bar app (8.5 MB RAM, 0.0% CPU) + Pure Java Android app (42 KB APK). Encrypted Local Wi-Fi + automatic Bluetooth LE fallback." />
+  <meta property="og:description" content="Pure Objective-C macOS menu bar app (~12 MB RAM, 0.0% CPU) + Pure Java Android app (43 KB APK, 0 idle threads). Encrypted Local Wi-Fi + automatic Bluetooth LE fallback." />
   <meta property="og:image" content="https://mustafasahin0.github.io/RingBar/preview.png" />
   <meta property="og:image:width" content="1520" />
   <meta property="og:image:height" content="632" />
   <meta property="og:image:alt" content="RingBar macOS floating incoming call HUD and mirrored Android notification preview" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="RingBar — Android Calls &amp; Notifications on macOS" />
-  <meta name="twitter:description" content="8.5 MB RAM · 0.0% Idle CPU · 42 KB Android APK · Encrypted Wi-Fi + BLE fallback · Zero cloud servers." />
+  <meta name="twitter:description" content="~12 MB RAM · 0.0% Idle CPU · 43 KB Android APK · Encrypted Wi-Fi + BLE fallback · Zero cloud servers." />
   <meta name="twitter:image" content="https://mustafasahin0.github.io/RingBar/preview.png" />
   <link rel="icon" type="image/png" href="icon.png" />
   <script type="application/ld+json">
@@ -27,11 +27,11 @@
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "name": "RingBar",
-    "description": "Free, MIT open-source native macOS menu bar app (Pure Objective-C) and Pure Java Android companion app (42 KB APK) for real-time incoming Caller ID and notification mirroring over encrypted Local Wi-Fi with automatic Bluetooth LE fallback.",
+    "description": "Free, MIT open-source native macOS menu bar app (Pure Objective-C) and Pure Java Android companion app (43 KB APK, 0 idle threads) for real-time incoming Caller ID and notification mirroring over encrypted Local Wi-Fi with automatic Bluetooth LE fallback.",
     "url": "https://mustafasahin0.github.io/RingBar/",
     "downloadUrl": "https://github.com/mustafasahin0/RingBar/releases/latest",
     "codeRepository": "https://github.com/mustafasahin0/RingBar",
-    "softwareVersion": "1.1.0",
+    "softwareVersion": "1.2.0",
     "operatingSystem": "macOS 13.0+ (Apple Silicon & Intel) and Android 8.0+",
     "applicationCategory": "UtilitiesApplication",
     "isAccessibleForFree": true,
@@ -503,14 +503,14 @@
     </nav>
 
     <section class="hero">
-      <div class="pill"><span class="dot"></span> v1.1.0 · Pure Objective-C + Pure Java · MIT Open Source</div>
+      <div class="pill"><span class="dot"></span> v1.2.0 · Pure Objective-C + Pure Java · MIT Open Source</div>
       <h1>Android calls &amp; notifications on macOS — without the bloat.</h1>
       <p class="subtitle">
         See who is calling your Android phone in a non-intrusive floating macOS HUD and mirror app notifications natively over encrypted Local Wi-Fi with automatic Bluetooth LE fallback.
       </p>
       <div class="cta-row">
-        <a class="btn btn-primary" href="https://github.com/mustafasahin0/RingBar/releases/latest">Download macOS (.dmg · 1.7 MB)</a>
-        <a class="btn" href="https://github.com/mustafasahin0/RingBar/releases/latest">Download Android (.apk · 42 KB)</a>
+        <a class="btn btn-primary" href="https://github.com/mustafasahin0/RingBar/releases/latest">Download macOS (.dmg · 1.3 MB)</a>
+        <a class="btn" href="https://github.com/mustafasahin0/RingBar/releases/latest">Download Android (.apk · 43 KB)</a>
       </div>
       <div class="cta-meta">macOS 13+ (Apple Silicon &amp; Intel) · Android 8.0+ · Zero cloud servers · Zero accounts</div>
     </section>
@@ -564,7 +564,7 @@
 
     <section class="stats" aria-label="Measured Benchmarks">
       <div class="stat-card">
-        <div class="stat-val">8.5 MB</div>
+        <div class="stat-val">~12 MB</div>
         <div class="stat-lbl">macOS Physical RAM</div>
       </div>
       <div class="stat-card">
@@ -572,12 +572,12 @@
         <div class="stat-lbl">macOS Idle CPU</div>
       </div>
       <div class="stat-card">
-        <div class="stat-val">42 KB</div>
+        <div class="stat-val">43 KB</div>
         <div class="stat-lbl">Signed Android APK</div>
       </div>
       <div class="stat-card">
-        <div class="stat-val">Zero</div>
-        <div class="stat-lbl">Cloud / Third-Party Libs</div>
+        <div class="stat-val">0</div>
+        <div class="stat-lbl">Idle Android Threads</div>
       </div>
     </section>
 
@@ -586,19 +586,19 @@
       <div class="features">
         <div class="feat">
           <h3>Floating Live Call HUD</h3>
-          <p>Read-only, non-activating <code>NSPanel</code> stays visible over fullscreen apps without stealing keyboard focus, resolves your Android Contact name, and frees its memory the moment you answer, decline, or miss the call on your phone.</p>
+          <p>Read-only, non-activating <code>NSPanel</code> opens on your active cursor monitor over fullscreen apps without stealing focus, with selectable macOS ringtones, an inline mute-chime button, and full memory teardown when dismissed.</p>
         </div>
         <div class="feat">
-          <h3>Native macOS Notifications &amp; App Filter</h3>
-          <p>Android notifications land in macOS Notification Center grouped per app. Pick only the apps you want (Messages, WhatsApp, Phone, etc.) via a zero-bitmap allowlist filtered on Android before any network wakeup.</p>
+          <h3>Smart Filters, Privacy &amp; One-Click Copy</h3>
+          <p>Filter by selected apps, lock state (<strong>Only When Phone Is Locked</strong>), and silent channels before any network wakeup. On macOS, toggle <strong>Hide Notification Previews</strong>, <strong>Pause for 1 Hour</strong>, separate notification sound, or one-click <strong>Copy Code / Copy Number</strong>.</p>
         </div>
         <div class="feat">
-          <h3>Wi-Fi Primary + Bluetooth LE Fallback</h3>
-          <p>Instant encrypted delivery over Local Wi-Fi (Bonjour <code>_ringbar._tcp</code>). Switch to cellular or isolated Wi-Fi and RingBar seamlessly falls back to BLE GATT with zero idle scanning.</p>
+          <h3>Instant Wi-Fi + Bluetooth LE Fallback</h3>
+          <p>Deterministic LAN port enables instant Wi-Fi reconnects across Mac reboots with automatic sleep/wake recovery. Switch to cellular or isolated Wi-Fi and RingBar falls back to BLE GATT with a 25s away-from-Mac backoff (calls always bypass).</p>
         </div>
         <div class="feat">
           <h3>Pure Objective-C + Pure Java</h3>
-          <p>No Electron, no SwiftUI, no Kotlin stdlib, no AndroidX, no Compose, and no <code>CFNetwork</code> loaded into macOS RAM. Even the GitHub update check runs out-of-process via <code>/usr/bin/curl</code>.</p>
+          <p>No Electron, no SwiftUI, no Kotlin stdlib, no AndroidX, no Compose, and no <code>CFNetwork</code> or <code>CoreAudio</code> loaded into macOS RAM. Updates check via <code>/usr/bin/curl</code> and call chimes play via <code>/usr/bin/afplay</code> out-of-process, while Android caches keys in RAM with 0 idle threads.</p>
         </div>
       </div>
     </section>
@@ -610,14 +610,14 @@
           <div class="step-num">1</div>
           <div class="step-body">
             <h4>Install RingBar on macOS</h4>
-            <p>Download <code>RingBar-1.1.0-universal.dmg</code> from GitHub Releases, drag <code>RingBar.app</code> into <code>/Applications</code>, and launch it (ad-hoc signed open-source build — approve once via <strong>System Settings → Privacy &amp; Security → Open Anyway</strong> if prompted). Enable <strong>Allow Notifications (Banners)</strong> in System Settings, plus Local Network &amp; Bluetooth.</p>
+            <p>Download <code>RingBar-1.2.0-universal.dmg</code> from GitHub Releases, drag <code>RingBar.app</code> into <code>/Applications</code>, and launch it (ad-hoc signed open-source build — approve once via <strong>System Settings → Privacy &amp; Security → Open Anyway</strong> if prompted). Enable <strong>Allow Notifications (Banners)</strong> in System Settings, plus Local Network &amp; Bluetooth.</p>
           </div>
         </div>
         <div class="step-item">
           <div class="step-num">2</div>
           <div class="step-body">
-            <h4>Install the 42 KB APK on Android</h4>
-            <p>Install <code>RingBar-1.1.0.apk</code> and tap through the 5-item Setup Checklist (Notification Access, Phone &amp; Call Log, Contacts, Bluetooth, and Unrestricted Battery). Optionally toggle <strong>Only Selected Apps</strong> to forward alerts only from chosen apps. On Android 13+, tap <strong>App Info → ⋮ → Allow restricted settings</strong> first if Notification Access is grayed out. <em>(Android 15+ hides 2FA/OTP bodies by default; normal messages show in full.)</em></p>
+            <h4>Install the 43 KB APK on Android</h4>
+            <p>Install <code>RingBar-1.2.0.apk</code> and tap through the 5-item Setup Checklist (Notification Access, Phone &amp; Call Log, Contacts, Bluetooth, and Unrestricted Battery). Optionally toggle <strong>Only Selected Apps</strong>, <strong>Only When Phone Is Locked</strong>, or <strong>Skip Silent Notifications</strong>. On Android 13+, tap <strong>App Info → ⋮ → Allow restricted settings</strong> first if Notification Access is grayed out. <em>(Android 15+ hides 2FA/OTP bodies by default; normal messages show in full.)</em></p>
           </div>
         </div>
         <div class="step-item">
@@ -653,7 +653,7 @@
 
     const sampleNotifs = [
       { app: 'WhatsApp · now', title: 'Sarah', body: 'Just landed! Heading to baggage claim.' },
-      { app: 'Slack · now', title: '#engineering', body: 'Release v1.0.0 checks are all green!' },
+      { app: 'Slack · now', title: '#engineering', body: 'Release v1.2.0 checks are all green!' },
       { app: 'Messages · now', title: 'Alex Rivera', body: 'Running 5 mins late — see you at the coffee shop!' }
     ];
     let notifIdx = 0;

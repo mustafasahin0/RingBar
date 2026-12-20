@@ -1,29 +1,90 @@
 #import "RBCallBanner.h"
+#import "RBStore.h"
 #import <QuartzCore/QuartzCore.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <malloc/malloc.h>
+#include <signal.h>
+#include <spawn.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 @implementation RBCallBanner {
     NSPanel *_panel;
     NSTextField *_nameLabel;
     NSTextField *_subtitleLabel;
     NSView *_iconBadge;
+    NSButton *_muteButton;
     NSTimer *_ringSoundTimer;
     NSTimer *_safetyTimeoutTimer;
+    NSString *_soundName;
+    BOOL _soundMutedByUser;
+    pid_t _activeSoundPid;
+    NSObject *_soundLock;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _activeSoundPid = -1;
+        _soundLock = [[NSObject alloc] init];
+    }
+    return self;
+}
+
++ (pid_t)spawnSystemSoundNamed:(nullable NSString *)soundName {
+    NSString *safe = @"Glass";
+    if (soundName.length > 0 && [[RBStore availableRingSoundNames] containsObject:soundName]) {
+        safe = soundName;
+    }
+    char path[128];
+    snprintf(path, sizeof(path), "/System/Library/Sounds/%s.aiff", safe.UTF8String);
+    if (access(path, R_OK) != 0) {
+        strlcpy(path, "/System/Library/Sounds/Glass.aiff", sizeof(path));
+        if (access(path, R_OK) != 0) return -1;
+    }
+
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+
+    char *const argv[] = { (char *)"afplay", path, NULL };
+    pid_t pid = -1;
+    int rc = posix_spawn(&pid, "/usr/bin/afplay", &actions, NULL, argv, NULL);
+    posix_spawn_file_actions_destroy(&actions);
+    return (rc == 0 && pid > 0) ? pid : -1;
+}
+
++ (void)previewSystemSoundNamed:(nullable NSString *)soundName {
+    // Out-of-process afplay keeps CoreAudio/AVFAudio/AVFCore/CFNetwork completely out of RingBar RAM
+    pid_t pid = [self spawnSystemSoundNamed:soundName];
+    if (pid <= 0) return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_BACKGROUND, 0), ^{
+        int status = 0;
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    });
 }
 
 - (BOOL)isVisible {
     return _panel != nil && _panel.isVisible;
 }
 
-- (void)showRingingEvent:(RBEvent *)event playSound:(BOOL)playSound {
+- (void)showRingingEvent:(RBEvent *)event playSound:(BOOL)playSound soundName:(nullable NSString *)soundName {
     if (![NSThread isMainThread]) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            [self showRingingEvent:event playSound:playSound];
+            [self showRingingEvent:event playSound:playSound soundName:soundName];
         });
         return;
     }
 
+    _soundName = (soundName.length > 0) ? [soundName copy] : @"Glass";
+
     BOOL newlyCreated = NO;
     if (!_panel) {
+        _soundMutedByUser = NO;
         [self buildPanel];
         newlyCreated = YES;
     }
@@ -40,6 +101,7 @@
     [self resetSafetyTimer];
 
     if (newlyCreated) {
+        _muteButton.hidden = !playSound;
         NSRect finalFrame = [self targetPanelFrame];
         NSRect startFrame = finalFrame;
         startFrame.origin.y += 16.0;
@@ -54,16 +116,26 @@
             self->_panel.animator.alphaValue = 1.0;
         } completionHandler:nil];
 
-        if (playSound) {
+        if (playSound && !_soundMutedByUser) {
             [self startRingSound];
         }
     }
 }
 
 - (NSRect)targetPanelFrame {
-    NSScreen *screen = [NSScreen mainScreen] ?: NSScreen.screens.firstObject;
+    NSPoint mouseLoc = [NSEvent mouseLocation];
+    NSScreen *screen = nil;
+    for (NSScreen *candidate in NSScreen.screens) {
+        if (NSPointInRect(mouseLoc, candidate.frame)) {
+            screen = candidate;
+            break;
+        }
+    }
+    if (!screen) {
+        screen = [NSScreen mainScreen] ?: NSScreen.screens.firstObject;
+    }
     NSRect visible = screen ? screen.visibleFrame : NSMakeRect(0, 0, 1440, 900);
-    CGFloat width = 348.0;
+    CGFloat width = 360.0;
     CGFloat height = 84.0;
     CGFloat x = NSMaxX(visible) - width - 16.0;
     CGFloat y = NSMaxY(visible) - height - 12.0;
@@ -123,7 +195,7 @@
 
     // Caller Name
     NSTextField *nameLabel = [NSTextField labelWithString:@""];
-    nameLabel.frame = NSMakeRect(72, 43, frame.size.width - 114, 22);
+    nameLabel.frame = NSMakeRect(72, 43, frame.size.width - 144, 22);
     nameLabel.font = [NSFont systemFontOfSize:15.0 weight:NSFontWeightSemibold];
     nameLabel.textColor = [NSColor labelColor];
     nameLabel.lineBreakMode = NSLineBreakByTruncatingTail;
@@ -131,11 +203,22 @@
 
     // Subtitle (Phone number + transport)
     NSTextField *subLabel = [NSTextField labelWithString:@""];
-    subLabel.frame = NSMakeRect(72, 21, frame.size.width - 114, 18);
+    subLabel.frame = NSMakeRect(72, 21, frame.size.width - 144, 18);
     subLabel.font = [NSFont systemFontOfSize:12.0 weight:NSFontWeightRegular];
     subLabel.textColor = [NSColor secondaryLabelColor];
     subLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [bg addSubview:subLabel];
+
+    // Mute chime button (silences Mac chime while keeping caller ID visible)
+    NSButton *muteBtn = [[NSButton alloc] initWithFrame:NSMakeRect(frame.size.width - 66, 28, 24, 24)];
+    muteBtn.bordered = NO;
+    muteBtn.bezelStyle = NSBezelStyleInline;
+    muteBtn.image = [NSImage imageWithSystemSymbolName:@"speaker.wave.2.fill" accessibilityDescription:@"Mute Chime"];
+    muteBtn.contentTintColor = [NSColor secondaryLabelColor];
+    muteBtn.toolTip = @"Mute Chime";
+    muteBtn.target = self;
+    muteBtn.action = @selector(handleMuteClicked:);
+    [bg addSubview:muteBtn];
 
     // Dismiss button
     NSButton *closeBtn = [[NSButton alloc] initWithFrame:NSMakeRect(frame.size.width - 36, 28, 24, 24)];
@@ -143,6 +226,7 @@
     closeBtn.bezelStyle = NSBezelStyleInline;
     closeBtn.image = [NSImage imageWithSystemSymbolName:@"xmark.circle.fill" accessibilityDescription:@"Dismiss"];
     closeBtn.contentTintColor = [NSColor tertiaryLabelColor];
+    closeBtn.toolTip = @"Dismiss Banner";
     closeBtn.target = self;
     closeBtn.action = @selector(handleDismissClicked:);
     [bg addSubview:closeBtn];
@@ -153,6 +237,17 @@
     _nameLabel = nameLabel;
     _subtitleLabel = subLabel;
     _iconBadge = badge;
+    _muteButton = muteBtn;
+}
+
+- (void)handleMuteClicked:(id)sender {
+    (void)sender;
+    _soundMutedByUser = YES;
+    [self stopRingSound];
+    _muteButton.image = [NSImage imageWithSystemSymbolName:@"speaker.slash.fill" accessibilityDescription:@"Chime Muted"];
+    _muteButton.contentTintColor = [NSColor tertiaryLabelColor];
+    _muteButton.toolTip = @"Chime Muted";
+    _muteButton.enabled = NO;
 }
 
 - (void)handleDismissClicked:(id)sender {
@@ -174,13 +269,46 @@
 }
 
 - (void)playOneChime {
-    NSSound *sound = [NSSound soundNamed:@"Glass"] ?: [NSSound soundNamed:@"Ping"];
-    [sound play];
+    [self terminateActiveSoundProcess];
+    pid_t pid = [RBCallBanner spawnSystemSoundNamed:_soundName];
+    if (pid <= 0) return;
+
+    @synchronized (_soundLock) {
+        _activeSoundPid = pid;
+    }
+
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_BACKGROUND, 0), ^{
+        siginfo_t si;
+        memset(&si, 0, sizeof(si));
+        // Wait without reaping first so _activeSoundPid is cleared before PID can ever be reused
+        while (waitid(P_PID, (id_t)pid, &si, WEXITED | WNOWAIT) < 0 && errno == EINTR) {}
+        __strong typeof(weakSelf) s = weakSelf;
+        if (s) {
+            @synchronized (s->_soundLock) {
+                if (s->_activeSoundPid == pid) {
+                    s->_activeSoundPid = -1;
+                }
+            }
+        }
+        int status = 0;
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    });
+}
+
+- (void)terminateActiveSoundProcess {
+    @synchronized (_soundLock) {
+        if (_activeSoundPid > 0) {
+            kill(_activeSoundPid, SIGTERM);
+            _activeSoundPid = -1;
+        }
+    }
 }
 
 - (void)stopRingSound {
     [_ringSoundTimer invalidate];
     _ringSoundTimer = nil;
+    [self terminateActiveSoundProcess];
 }
 
 - (void)resetSafetyTimer {
@@ -211,6 +339,8 @@
     _nameLabel = nil;
     _subtitleLabel = nil;
     _iconBadge = nil;
+    _muteButton = nil;
+    _soundMutedByUser = NO;
 
     [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
         context.duration = 0.16;
@@ -218,6 +348,7 @@
     } completionHandler:^{
         [closingPanel orderOut:nil];
         closingPanel.contentView = nil;
+        malloc_zone_pressure_relief(NULL, 0);
     }];
 }
 

@@ -20,6 +20,10 @@
     nw_listener_t _listener;
     NSMutableSet<RBLanClientState *> *_clients;
     uint16_t _listeningPort;
+    uint16_t _preferredPort;
+    BOOL _advertiseBonjour;
+    BOOL _allowEphemeralFallback;
+    BOOL _stoppedByUser;
     BOOL _isListening;
 }
 
@@ -42,7 +46,46 @@
 }
 
 - (BOOL)startWithPort:(uint16_t)port advertiseBonjour:(BOOL)advertiseBonjour {
+    return [self startInternalWithPort:port advertiseBonjour:advertiseBonjour allowFallback:NO];
+}
+
+- (BOOL)startWithPreferredPort:(uint16_t)preferredPort advertiseBonjour:(BOOL)advertiseBonjour {
+    return [self startInternalWithPort:preferredPort advertiseBonjour:advertiseBonjour allowFallback:(preferredPort > 0)];
+}
+
+- (void)ensureListeningAfterWake {
+    dispatch_async(_queue, ^{
+        if (self->_stoppedByUser || self->_isListening) return;
+        [self startListenerOnQueueWithPort:self->_preferredPort
+                          advertiseBonjour:self->_advertiseBonjour
+                             allowFallback:self->_allowEphemeralFallback];
+    });
+}
+
+- (BOOL)startInternalWithPort:(uint16_t)port
+             advertiseBonjour:(BOOL)advertiseBonjour
+                allowFallback:(BOOL)allowFallback {
     [self stop];
+    __block BOOL started = NO;
+    dispatch_sync(_queue, ^{
+        self->_preferredPort = port;
+        self->_advertiseBonjour = advertiseBonjour;
+        self->_allowEphemeralFallback = allowFallback;
+        self->_stoppedByUser = NO;
+        started = [self startListenerOnQueueWithPort:port
+                                    advertiseBonjour:advertiseBonjour
+                                       allowFallback:allowFallback];
+    });
+    return started;
+}
+
+- (BOOL)startListenerOnQueueWithPort:(uint16_t)port
+                    advertiseBonjour:(BOOL)advertiseBonjour
+                       allowFallback:(BOOL)allowFallback {
+    if (_listener) {
+        nw_listener_cancel(_listener);
+        _listener = nil;
+    }
 
     nw_parameters_t params = nw_parameters_create_secure_tcp(
         NW_PARAMETERS_DISABLE_PROTOCOL,
@@ -94,7 +137,7 @@
     nw_listener_set_state_changed_handler(listener, ^(nw_listener_state_t state, nw_error_t _Nullable error) {
         (void)error;
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) return;
+        if (!strongSelf || strongSelf->_listener != listener) return;
 
         if (state == nw_listener_state_ready) {
             uint16_t boundPort = nw_listener_get_port(listener);
@@ -113,12 +156,19 @@
                 strongSelf->_isListening = NO;
                 strongSelf->_listeningPort = 0;
             }
+            if (state == nw_listener_state_failed && !strongSelf->_stoppedByUser && allowFallback && port > 0) {
+                nw_listener_cancel(listener);
+                strongSelf->_listener = nil;
+                [strongSelf startListenerOnQueueWithPort:0
+                                        advertiseBonjour:advertiseBonjour
+                                           allowFallback:NO];
+            }
         }
     });
 
     nw_listener_set_new_connection_handler(listener, ^(nw_connection_t connection) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) {
+        if (!strongSelf || strongSelf->_listener != listener) {
             nw_connection_cancel(connection);
             return;
         }
@@ -220,6 +270,7 @@
 
 - (void)stop {
     dispatch_sync(_queue, ^{
+        self->_stoppedByUser = YES;
         if (self->_listener) {
             nw_listener_cancel(self->_listener);
             self->_listener = nil;

@@ -25,6 +25,7 @@ NS_ASSUME_NONNULL_BEGIN
                        updater:(RBUpdater *)updater;
 
 - (void)updateBleStatusText:(NSString *)statusText;
+- (void)syncPauseExpiryTimer;
 - (void)refreshIcon;
 
 @end

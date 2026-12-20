@@ -165,6 +165,20 @@
                 android:textAllCaps="false" />
 
             <Switch
+                android:id="@+id/sw_screen_off_only"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="42dp"
+                android:text="Only When Phone Is Locked" />
+
+            <Switch
+                android:id="@+id/sw_skip_silent"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="42dp"
+                android:text="Skip Silent Notifications" />
+
+            <Switch
                 android:id="@+id/sw_ble"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

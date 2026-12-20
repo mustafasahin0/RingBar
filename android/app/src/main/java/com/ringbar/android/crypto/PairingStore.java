@@ -37,9 +37,13 @@ public final class PairingStore {
     private static final String K_BLE_FALLBACK = "ble_fallback";
     private static final String K_APP_FILTER_ENABLED = "app_filter_enabled";
     private static final String K_ALLOWED_PACKAGES = "allowed_packages";
+    private static final String K_SCREEN_OFF_ONLY = "screen_off_only";
+    private static final String K_SKIP_SILENT_NOTIFS = "skip_silent_notifs";
 
     private final SharedPreferences prefs;
     private volatile Set<String> cachedAllowedPackages;
+    private volatile PairedMac cachedPairedMac;
+    private volatile String cachedAndroidId;
 
     public static final class PairedMac {
         public final String macId;
@@ -64,24 +68,33 @@ public final class PairingStore {
         this.prefs = context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
-    public synchronized String getOrCreateAndroidId() {
-        String id = prefs.getString(K_ANDROID_ID, null);
-        if (id == null || id.length() != 16) {
-            id = RingCrypto.randomHexId(8);
-            prefs.edit().putString(K_ANDROID_ID, id).apply();
+    public String getOrCreateAndroidId() {
+        String cached = cachedAndroidId;
+        if (cached != null && cached.length() == 16) return cached;
+        synchronized (this) {
+            cached = cachedAndroidId;
+            if (cached != null && cached.length() == 16) return cached;
+            String id = prefs.getString(K_ANDROID_ID, null);
+            if (id == null || id.length() != 16) {
+                id = RingCrypto.randomHexId(8);
+                prefs.edit().putString(K_ANDROID_ID, id).apply();
+            }
+            cachedAndroidId = id;
+            return id;
         }
-        return id;
     }
 
     public synchronized void savePairing(String macId, String macName, byte[] encKey, byte[] macKey,
                                          String host, int port) {
+        String cleanMacId = macId.toLowerCase(Locale.US);
+        String cleanMacName = (macName != null && !macName.isEmpty()) ? macName : "Mac";
         byte[] combined = new byte[64];
         System.arraycopy(encKey, 0, combined, 0, 32);
         System.arraycopy(macKey, 0, combined, 32, 32);
 
         SharedPreferences.Editor ed = prefs.edit();
-        ed.putString(K_MAC_ID, macId.toLowerCase(Locale.US));
-        ed.putString(K_MAC_NAME, (macName != null && !macName.isEmpty()) ? macName : "Mac");
+        ed.putString(K_MAC_ID, cleanMacId);
+        ed.putString(K_MAC_NAME, cleanMacName);
 
         String wrapped = wrapWithKeystore(combined);
         if (wrapped != null) {
@@ -97,34 +110,44 @@ public final class PairingStore {
         }
         ed.apply();
         Arrays.fill(combined, (byte) 0);
+        cachedPairedMac = new PairedMac(cleanMacId, cleanMacName, Arrays.copyOf(encKey, 32), Arrays.copyOf(macKey, 32));
     }
 
-    public synchronized PairedMac getPairedMac() {
-        String macId = prefs.getString(K_MAC_ID, null);
-        if (macId == null || macId.length() != 16) return null;
-        String macName = prefs.getString(K_MAC_NAME, "Mac");
+    public PairedMac getPairedMac() {
+        PairedMac cached = cachedPairedMac;
+        if (cached != null) return cached;
+        synchronized (this) {
+            cached = cachedPairedMac;
+            if (cached != null) return cached;
+            String macId = prefs.getString(K_MAC_ID, null);
+            if (macId == null || macId.length() != 16) return null;
+            String macName = prefs.getString(K_MAC_NAME, "Mac");
 
-        byte[] combined = null;
-        String wrapped = prefs.getString(K_KEYS_WRAPPED, null);
-        if (wrapped != null) {
-            combined = unwrapWithKeystore(wrapped);
-        } else {
-            String plain = prefs.getString(K_KEYS_PLAIN, null);
-            if (plain != null) {
-                try {
-                    combined = Base64.getDecoder().decode(plain);
-                } catch (IllegalArgumentException ignored) {
+            byte[] combined = null;
+            String wrapped = prefs.getString(K_KEYS_WRAPPED, null);
+            if (wrapped != null) {
+                combined = unwrapWithKeystore(wrapped);
+            } else {
+                String plain = prefs.getString(K_KEYS_PLAIN, null);
+                if (plain != null) {
+                    try {
+                        combined = Base64.getDecoder().decode(plain);
+                    } catch (IllegalArgumentException ignored) {
+                    }
                 }
             }
+            if (combined == null || combined.length != 64) return null;
+            byte[] enc = Arrays.copyOfRange(combined, 0, 32);
+            byte[] mac = Arrays.copyOfRange(combined, 32, 64);
+            Arrays.fill(combined, (byte) 0);
+            PairedMac loaded = new PairedMac(macId, macName, enc, mac);
+            cachedPairedMac = loaded;
+            return loaded;
         }
-        if (combined == null || combined.length != 64) return null;
-        byte[] enc = Arrays.copyOfRange(combined, 0, 32);
-        byte[] mac = Arrays.copyOfRange(combined, 32, 64);
-        Arrays.fill(combined, (byte) 0);
-        return new PairedMac(macId, macName, enc, mac);
     }
 
     public synchronized void clearPairing() {
+        cachedPairedMac = null;
         prefs.edit()
                 .remove(K_MAC_ID)
                 .remove(K_MAC_NAME)
@@ -196,6 +219,22 @@ public final class PairingStore {
 
     public void setAppFilterEnabled(boolean enabled) {
         prefs.edit().putBoolean(K_APP_FILTER_ENABLED, enabled).apply();
+    }
+
+    public boolean isScreenOffOnlyEnabled() {
+        return prefs.getBoolean(K_SCREEN_OFF_ONLY, false);
+    }
+
+    public void setScreenOffOnlyEnabled(boolean enabled) {
+        prefs.edit().putBoolean(K_SCREEN_OFF_ONLY, enabled).apply();
+    }
+
+    public boolean isSkipSilentNotifsEnabled() {
+        return prefs.getBoolean(K_SKIP_SILENT_NOTIFS, true);
+    }
+
+    public void setSkipSilentNotifsEnabled(boolean enabled) {
+        prefs.edit().putBoolean(K_SKIP_SILENT_NOTIFS, enabled).apply();
     }
 
     /**

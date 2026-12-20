@@ -42,6 +42,10 @@ public final class NotificationFilter {
         }
     }
 
+    // Mirrors Android NotificationManager importance levels for pure JVM testing
+    public static final int IMPORTANCE_MIN = 1;
+    public static final int IMPORTANCE_LOW = 2;
+
     /**
      * O(1) allowlist check invoked in RingNotificationService before text extraction or encryption.
      */
@@ -49,6 +53,14 @@ public final class NotificationFilter {
         if (packageName == null || packageName.isEmpty()) return false;
         if (!filterEnabled) return true;
         return allowedPackages != null && allowedPackages.contains(packageName);
+    }
+
+    /**
+     * Suppresses background/silent channels while preserving IMPORTANCE_UNSPECIFIED (-1000).
+     */
+    public static boolean shouldSuppressImportance(int importance, boolean skipSilent) {
+        if (importance < 0) return false;
+        return skipSilent ? (importance <= IMPORTANCE_LOW) : (importance <= IMPORTANCE_MIN);
     }
 
     public static Set<String> recommendedPackages() {

@@ -2,6 +2,11 @@
 #import <AppKit/AppKit.h>
 #import <UserNotifications/UserNotifications.h>
 
+static NSString *const kRBCategoryCode = @"RINGBAR_CODE_CATEGORY";
+static NSString *const kRBCategoryCall = @"RINGBAR_CALL_CATEGORY";
+static NSString *const kRBActionCopyCode = @"RINGBAR_COPY_CODE";
+static NSString *const kRBActionCopyNumber = @"RINGBAR_COPY_NUMBER";
+
 @interface RBNotifier () <UNUserNotificationCenterDelegate>
 @property (nonatomic, readwrite) BOOL notificationsEnabled;
 @property (nonatomic, readwrite, copy) NSString *permissionSummary;
@@ -20,7 +25,23 @@
         _notificationsEnabled = _supported;
         _permissionSummary = _supported ? @"Notifications Ready" : @"Unavailable outside .app";
         if (_supported) {
-            [UNUserNotificationCenter currentNotificationCenter].delegate = self;
+            UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
+            center.delegate = self;
+            UNNotificationAction *copyCode = [UNNotificationAction actionWithIdentifier:kRBActionCopyCode
+                                                                                  title:@"Copy Code"
+                                                                                options:UNNotificationActionOptionNone];
+            UNNotificationCategory *codeCat = [UNNotificationCategory categoryWithIdentifier:kRBCategoryCode
+                                                                                     actions:@[copyCode]
+                                                                           intentIdentifiers:@[]
+                                                                                     options:UNNotificationCategoryOptionNone];
+            UNNotificationAction *copyNum = [UNNotificationAction actionWithIdentifier:kRBActionCopyNumber
+                                                                                 title:@"Copy Number"
+                                                                               options:UNNotificationActionOptionNone];
+            UNNotificationCategory *callCat = [UNNotificationCategory categoryWithIdentifier:kRBCategoryCall
+                                                                                     actions:@[copyNum]
+                                                                           intentIdentifiers:@[]
+                                                                                     options:UNNotificationCategoryOptionNone];
+            [center setNotificationCategories:[NSSet setWithObjects:codeCat, callCat, nil]];
         }
     }
     return self;
@@ -77,19 +98,33 @@
     }
 }
 
-- (void)postNotificationEvent:(RBEvent *)event {
+- (void)postNotificationEvent:(RBEvent *)event playSound:(BOOL)playSound hidePreviews:(BOOL)hidePreviews {
     if (!_supported) return;
 
     UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
     content.title = event.appName.length > 0 ? event.appName : @"Android";
-    if (event.title.length > 0) {
-        content.subtitle = event.title;
+    if (hidePreviews) {
+        content.body = @"New notification (preview hidden)";
+    } else {
+        if (event.title.length > 0) {
+            content.subtitle = event.title;
+        }
+        content.body = event.text.length > 0 ? event.text : @"";
+        NSString *combined = (event.title.length > 0 && event.text.length > 0)
+            ? [NSString stringWithFormat:@"%@ %@", event.title, event.text]
+            : (event.text.length > 0 ? event.text : event.title);
+        NSString *code = [RBProtocol extractVerificationCodeFromText:combined];
+        if (code.length > 0) {
+            content.categoryIdentifier = kRBCategoryCode;
+            content.userInfo = @{ @"copyValue": code };
+        }
     }
-    content.body = event.text.length > 0 ? event.text : @"";
     if (event.packageName.length > 0) {
         content.threadIdentifier = event.packageName;
     }
-    content.sound = [UNNotificationSound defaultSound];
+    if (playSound) {
+        content.sound = [UNNotificationSound defaultSound];
+    }
 
     NSString *key = event.notifKey.length > 0 ? event.notifKey : event.eventId;
     NSString *identifier = [NSString stringWithFormat:@"ringbar-notif-%@", key];
@@ -111,17 +146,27 @@
     [[UNUserNotificationCenter currentNotificationCenter] removeDeliveredNotificationsWithIdentifiers:@[identifier]];
 }
 
-- (void)postMissedCallEvent:(RBEvent *)event {
+- (void)postMissedCallEvent:(RBEvent *)event playSound:(BOOL)playSound hidePreviews:(BOOL)hidePreviews {
     if (!_supported) return;
 
     UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
     content.title = @"Missed Call";
-    content.subtitle = [event displayCallerLabel];
-    if (event.callerName.length > 0 && event.callerNumber.length > 0) {
-        content.body = event.callerNumber;
+    if (hidePreviews) {
+        content.body = @"Incoming call missed (preview hidden)";
+    } else {
+        content.subtitle = [event displayCallerLabel];
+        if (event.callerName.length > 0 && event.callerNumber.length > 0) {
+            content.body = event.callerNumber;
+        }
+        if (event.callerNumber.length > 0) {
+            content.categoryIdentifier = kRBCategoryCall;
+            content.userInfo = @{ @"copyValue": event.callerNumber };
+        }
     }
     content.threadIdentifier = @"com.ringbar.calls";
-    content.sound = [UNNotificationSound defaultSound];
+    if (playSound) {
+        content.sound = [UNNotificationSound defaultSound];
+    }
 
     NSString *identifier = [NSString stringWithFormat:@"ringbar-missed-%@", event.eventId];
     UNNotificationRequest *req = [UNNotificationRequest requestWithIdentifier:identifier
@@ -133,10 +178,30 @@
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center
        willPresentNotification:(UNNotification *)notification
          withCompletionHandler:(void (^)(UNNotificationPresentationOptions))completionHandler {
-    (void)center; (void)notification;
-    completionHandler(UNNotificationPresentationOptionBanner |
-                      UNNotificationPresentationOptionSound |
-                      UNNotificationPresentationOptionList);
+    (void)center;
+    UNNotificationPresentationOptions opts = (UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList);
+    if (notification.request.content.sound != nil) {
+        opts |= UNNotificationPresentationOptionSound;
+    }
+    completionHandler(opts);
+}
+
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center
+didReceiveNotificationResponse:(UNNotificationResponse *)response
+         withCompletionHandler:(void (^)(void))completionHandler {
+    (void)center;
+    NSString *actionId = response.actionIdentifier;
+    if ([actionId isEqualToString:kRBActionCopyCode] || [actionId isEqualToString:kRBActionCopyNumber]) {
+        id val = response.notification.request.content.userInfo[@"copyValue"];
+        if ([val isKindOfClass:[NSString class]] && [(NSString *)val length] > 0) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                NSPasteboard *pb = [NSPasteboard generalPasteboard];
+                [pb clearContents];
+                [pb setString:(NSString *)val forType:NSPasteboardTypeString];
+            });
+        }
+    }
+    completionHandler();
 }
 
 @end

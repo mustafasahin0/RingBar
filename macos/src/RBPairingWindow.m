@@ -1,4 +1,5 @@
 #import "RBPairingWindow.h"
+#include <malloc/malloc.h>
 
 @interface RBPairingWindow () <NSWindowDelegate>
 @end
@@ -172,6 +173,7 @@
     _sasLabel = nil;
     _approveButton = nil;
     _rejectButton = nil;
+    malloc_zone_pressure_relief(NULL, 0);
 }
 
 @end

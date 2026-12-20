@@ -411,6 +411,122 @@ static void testUpdaterSemverAndHeaderParsing(void) {
     printf("PASS: testUpdaterSemverAndHeaderParsing\n");
 }
 
+static void testVerificationCodeExtraction(void) {
+    RB_ASSERT([[RBProtocol extractVerificationCodeFromText:@"Your Google verification code is 482910."] isEqualToString:@"482910"],
+              "Failed to extract 6-digit verification code");
+    RB_ASSERT([[RBProtocol extractVerificationCodeFromText:@"G-482910 is your Google verification code."] isEqualToString:@"482910"],
+              "Failed to extract G-prefixed verification code");
+    RB_ASSERT([[RBProtocol extractVerificationCodeFromText:@"Use 123-456 as your login OTP"] isEqualToString:@"123456"],
+              "Failed to normalize hyphenated OTP");
+    RB_ASSERT([[RBProtocol extractVerificationCodeFromText:@"Use 778 990 to confirm sign in"] isEqualToString:@"778990"],
+              "Failed to normalize spaced OTP");
+    RB_ASSERT([[RBProtocol extractVerificationCodeFromText:@"Security PIN: 7492"] isEqualToString:@"7492"],
+              "Failed to extract 4-digit PIN");
+    RB_ASSERT([[RBProtocol extractVerificationCodeFromText:@"Your one-time passcode for 2026 tax portal is 903812"] isEqualToString:@"903812"],
+              "Should prefer 6-digit code over 4-digit year");
+
+    // Non-OTP false positive guards
+    RB_ASSERT([RBProtocol extractVerificationCodeFromText:@"Meet me at 1234 Main St at 2026"] == nil,
+              "Non-keyword text should not extract code");
+    RB_ASSERT([RBProtocol extractVerificationCodeFromText:@"Shipping order 884921 arrived"] == nil,
+              "Substring 'pin' inside 'Shipping' must not trigger extraction");
+    RB_ASSERT([RBProtocol extractVerificationCodeFromText:@"Annual 2026 security update completed"] == nil,
+              "4-digit year should not be extracted as code");
+    RB_ASSERT([RBProtocol extractVerificationCodeFromText:@"Login fee is $1234.56"] == nil,
+              "Currency amount should not be extracted as code");
+
+    printf("PASS: testVerificationCodeExtraction\n");
+}
+
+static void testStorePreferencesPauseAndDeterministicPort(void) {
+    NSString *tmpPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                         [NSString stringWithFormat:@"ringbar-store-%u.json", arc4random()]];
+    RBStore *store = [[RBStore alloc] initWithFilePath:tmpPath];
+
+    uint16_t p1 = store.preferredLanPort;
+    RB_ASSERT(p1 >= 49152 && p1 < 59152, "Preferred port out of high range: %u", (unsigned)p1);
+    RB_ASSERT(store.notifSoundEnabled == YES, "Default notifSoundEnabled should be YES");
+    RB_ASSERT(store.hidePreviewsEnabled == NO, "Default hidePreviewsEnabled should be NO");
+    RB_ASSERT([store.ringSoundName isEqualToString:@"Glass"], "Default ringSoundName should be Glass");
+
+    store.notifSoundEnabled = NO;
+    store.hidePreviewsEnabled = YES;
+    store.ringSoundName = @"Submarine";
+    [store pauseForSeconds:3600 fromMs:1000000LL];
+    RB_ASSERT([store isAlertsPausedAtMs:1000000LL], "Should be paused right after pauseForSeconds");
+    RB_ASSERT([store isAlertsPausedAtMs:1000000LL + 3599000LL], "Should still be paused at 59m59s");
+    RB_ASSERT(![store isAlertsPausedAtMs:1000000LL + 3600000LL], "Pause should expire at 60m");
+    RB_ASSERT([store remainingPauseSecondsAtMs:1000000LL + 1800000LL] == 1800, "Remaining pause should be 1800s");
+
+    // Reload from disk and verify persistence + deterministic port stability
+    RBStore *reloaded = [[RBStore alloc] initWithFilePath:tmpPath];
+    RB_ASSERT(reloaded.preferredLanPort == p1, "Preferred port must stay stable across reloads");
+    RB_ASSERT(reloaded.notifSoundEnabled == NO, "notifSoundEnabled did not persist");
+    RB_ASSERT(reloaded.hidePreviewsEnabled == YES, "hidePreviewsEnabled did not persist");
+    RB_ASSERT([reloaded.ringSoundName isEqualToString:@"Submarine"], "ringSoundName did not persist");
+    RB_ASSERT([reloaded isAlertsPausedAtMs:1000000LL + 1000LL], "pausedUntilMs did not persist");
+
+    // Invalid ringtone falls back cleanly to Glass
+    reloaded.ringSoundName = @"NonExistentSound";
+    RB_ASSERT([reloaded.ringSoundName isEqualToString:@"Glass"], "Invalid ringtone should sanitize to Glass");
+
+    // Clearing expired pause
+    RB_ASSERT([reloaded clearExpiredPauseAtMs:1000000LL + 4000000LL], "Expired pause should report cleared");
+    RB_ASSERT(reloaded.pausedUntilMs == 0, "Expired pause should reset pausedUntilMs to 0");
+
+    [[NSFileManager defaultManager] removeItemAtPath:tmpPath error:nil];
+    printf("PASS: testStorePreferencesPauseAndDeterministicPort\n");
+}
+
+static void testPreferredPortAndConflictFallback(void) {
+    NSString *tmpPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                         [NSString stringWithFormat:@"ringbar-port-%u.json", arc4random()]];
+    RBStore *store = [[RBStore alloc] initWithFilePath:tmpPath];
+    RBEventRouter *router = [[RBEventRouter alloc] initWithStore:store];
+    uint16_t pref = store.preferredLanPort;
+
+    // 1. Uncontested preferred port binds deterministically
+    RBLanServer *server1 = [[RBLanServer alloc] initWithRouter:router];
+    __block uint16_t bound1 = 0;
+    server1.onReadyBlock = ^(uint16_t port) { bound1 = port; };
+    RB_ASSERT([server1 startWithPreferredPort:pref advertiseBonjour:NO], "Failed to start server1");
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:3.0];
+    while (bound1 == 0 && [deadline timeIntervalSinceNow] > 0) {
+        [[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+    }
+    RB_ASSERT(bound1 == pref, "Expected preferred port %u, got %u", (unsigned)pref, (unsigned)bound1);
+    [server1 stop];
+
+    // 2. Contested preferred port transparently falls back to an ephemeral port
+    uint16_t contestedPort = (pref < 59150) ? (uint16_t)(pref + 1) : (uint16_t)(pref - 1);
+    int blocker = socket(AF_INET6, SOCK_STREAM, 0);
+    RB_ASSERT(blocker >= 0, "blocker socket failed");
+    int v6only = 0;
+    setsockopt(blocker, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, sizeof(v6only));
+    struct sockaddr_in6 sin6;
+    memset(&sin6, 0, sizeof(sin6));
+    sin6.sin6_family = AF_INET6;
+    sin6.sin6_port = htons(contestedPort);
+    sin6.sin6_addr = in6addr_any;
+    int bindRc = bind(blocker, (struct sockaddr *)&sin6, sizeof(sin6));
+    RB_ASSERT(bindRc == 0 && listen(blocker, 4) == 0, "Failed to hold preferred port %u", (unsigned)contestedPort);
+
+    RBLanServer *server2 = [[RBLanServer alloc] initWithRouter:router];
+    __block uint16_t bound2 = 0;
+    server2.onReadyBlock = ^(uint16_t port) { bound2 = port; };
+    RB_ASSERT([server2 startWithPreferredPort:contestedPort advertiseBonjour:NO], "Failed to start server2");
+    deadline = [NSDate dateWithTimeIntervalSinceNow:3.0];
+    while (bound2 == 0 && [deadline timeIntervalSinceNow] > 0) {
+        [[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+    }
+    RB_ASSERT(bound2 > 0 && bound2 != contestedPort, "Expected ephemeral fallback port != %u, got %u", (unsigned)contestedPort, (unsigned)bound2);
+
+    [server2 stop];
+    close(blocker);
+    [[NSFileManager defaultManager] removeItemAtPath:tmpPath error:nil];
+    printf("PASS: testPreferredPortAndConflictFallback\n");
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         NSString *vectorsPath = (argc > 1)
@@ -419,6 +535,9 @@ int main(int argc, const char *argv[]) {
         testSharedVectors(vectorsPath);
         testTcpFrameDecoderFragmentation();
         testUpdaterSemverAndHeaderParsing();
+        testVerificationCodeExtraction();
+        testStorePreferencesPauseAndDeterministicPort();
+        testPreferredPortAndConflictFallback();
         testLoopbackPairingAndEvents();
 
         if (gFailures == 0) {

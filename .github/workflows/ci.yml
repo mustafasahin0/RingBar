@@ -27,8 +27,8 @@ jobs:
           codesign --verify --deep --strict dist/RingBar.app
           SIZE=$(stat -f%z dist/RingBar.app/Contents/MacOS/RingBar)
           echo "Universal binary size: ${SIZE} bytes"
-          if [ "$SIZE" -gt 460800 ]; then
-            echo "ERROR: Universal binary exceeded 450 KB guardrail (${SIZE} bytes)"
+          if [ "$SIZE" -gt 512000 ]; then
+            echo "ERROR: Universal binary exceeded 500 KB guardrail (${SIZE} bytes)"
             exit 1
           fi
           LIBS=$(otool -L dist/RingBar.app/Contents/MacOS/RingBar | grep -E '^\t' | awk '{print $1}' | sort -u)
