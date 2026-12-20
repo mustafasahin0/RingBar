@@ -3,6 +3,7 @@ package com.ringbar.android;
 import com.ringbar.android.call.CallStateTracker;
 import com.ringbar.android.crypto.RingCrypto;
 import com.ringbar.android.protocol.Protocol;
+import com.ringbar.android.service.NotificationFilter;
 import com.ringbar.android.update.UpdateChecker;
 
 import org.json.JSONArray;
@@ -16,7 +17,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.GeneralSecurityException;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.Assert.*;
 
@@ -211,5 +216,42 @@ public class ProtocolAndCallTests {
                 "https://github.com/mustafasahin0/RingBar/releases/tag/v2.1?ref=test"));
         assertNull(UpdateChecker.extractReleaseTagFromLocation(
                 "https://github.com/mustafasahin0/RingBar/releases"));
+    }
+
+    @Test
+    public void testNotificationFilterAllowlistAndSorting() {
+        Set<String> allowed = new HashSet<>(Arrays.asList(
+                "com.whatsapp",
+                "com.google.android.apps.messaging"
+        ));
+
+        // Filter disabled -> forwards all valid packages
+        assertTrue(NotificationFilter.shouldForward("com.instagram.android", false, Collections.emptySet()));
+        assertFalse(NotificationFilter.shouldForward("", false, allowed));
+
+        // Filter enabled -> forwards strictly allowed packages only
+        assertTrue(NotificationFilter.shouldForward("com.whatsapp", true, allowed));
+        assertTrue(NotificationFilter.shouldForward("com.google.android.apps.messaging", true, allowed));
+        assertFalse(NotificationFilter.shouldForward("com.instagram.android", true, allowed));
+        assertFalse(NotificationFilter.shouldForward("com.whatsapp", true, Collections.emptySet()));
+
+        // Sorting & search: selected apps pinned to top alphabetically, then unselected alphabetically
+        List<NotificationFilter.AppEntry> apps = Arrays.asList(
+                new NotificationFilter.AppEntry("Zoom", "us.zoom.videomeetings"),
+                new NotificationFilter.AppEntry("WhatsApp", "com.whatsapp"),
+                new NotificationFilter.AppEntry("Calendar", "com.google.android.calendar"),
+                new NotificationFilter.AppEntry("Messages", "com.google.android.apps.messaging")
+        );
+        List<NotificationFilter.AppEntry> sorted = NotificationFilter.filterAndSortApps(apps, allowed, "");
+        assertEquals(4, sorted.size());
+        assertEquals("Messages", sorted.get(0).label);
+        assertEquals("WhatsApp", sorted.get(1).label);
+        assertEquals("Calendar", sorted.get(2).label);
+        assertEquals("Zoom", sorted.get(3).label);
+
+        // Search matches label or package name case-insensitively
+        List<NotificationFilter.AppEntry> searched = NotificationFilter.filterAndSortApps(apps, allowed, "whats");
+        assertEquals(1, searched.size());
+        assertEquals("com.whatsapp", searched.get(0).packageName);
     }
 }

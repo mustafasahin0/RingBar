@@ -42,6 +42,47 @@
     _bleStatusText = [statusText copy] ?: @"Bluetooth";
 }
 
+- (NSImage *)ringBarLogoImageForRinging:(BOOL)ringing paused:(BOOL)paused {
+    NSImage *img = [NSImage imageWithSize:NSMakeSize(18.0, 18.0)
+                                  flipped:NO
+                           drawingHandler:^BOOL(NSRect dstRect) {
+        (void)dstRect;
+        NSColor *ink = ringing ? [NSColor systemGreenColor] : [NSColor blackColor];
+        [ink setFill];
+        [ink setStroke];
+
+        NSPoint origin = NSMakePoint(5.2, 5.2);
+        CGFloat dotR = 2.45;
+        NSBezierPath *dot = [NSBezierPath bezierPathWithOvalInRect:
+            NSMakeRect(origin.x - dotR, origin.y - dotR, dotR * 2.0, dotR * 2.0)];
+        [dot fill];
+
+        NSBezierPath *arc1 = [NSBezierPath bezierPath];
+        [arc1 appendBezierPathWithArcWithCenter:origin radius:5.9 startAngle:0.0 endAngle:90.0];
+        arc1.lineWidth = 1.9;
+        arc1.lineCapStyle = NSLineCapStyleRound;
+        [arc1 stroke];
+
+        NSBezierPath *arc2 = [NSBezierPath bezierPath];
+        [arc2 appendBezierPathWithArcWithCenter:origin radius:10.1 startAngle:0.0 endAngle:90.0];
+        arc2.lineWidth = 1.9;
+        arc2.lineCapStyle = NSLineCapStyleRound;
+        [arc2 stroke];
+
+        if (paused && !ringing) {
+            NSBezierPath *slash = [NSBezierPath bezierPath];
+            [slash moveToPoint:NSMakePoint(2.8, 15.2)];
+            [slash lineToPoint:NSMakePoint(15.2, 2.8)];
+            slash.lineWidth = 1.8;
+            slash.lineCapStyle = NSLineCapStyleRound;
+            [slash stroke];
+        }
+        return YES;
+    }];
+    img.template = !ringing;
+    return img;
+}
+
 - (void)refreshIcon {
     if (![NSThread isMainThread]) {
         dispatch_async(dispatch_get_main_queue(), ^{ [self refreshIcon]; });
@@ -51,21 +92,17 @@
     NSStatusBarButton *btn = _statusItem.button;
     if (!btn) return;
 
-    NSString *symbolName = @"phone.badge.waveform";
+    BOOL ringing = (_router.activeCall != nil);
+    BOOL paused = _router.store.dndEnabled;
     NSString *desc = @"RingBar";
-    if (_router.activeCall != nil) {
-        symbolName = @"phone.connection.fill";
+    if (ringing) {
         desc = @"RingBar — Incoming Call";
-    } else if (_router.store.dndEnabled) {
-        symbolName = @"bell.slash";
+    } else if (paused) {
         desc = @"RingBar — Alerts Paused";
     }
 
-    NSImage *img = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:desc];
-    if (!img) {
-        img = [NSImage imageWithSystemSymbolName:@"phone.fill" accessibilityDescription:desc];
-    }
-    img.template = YES;
+    NSImage *img = [self ringBarLogoImageForRinging:ringing paused:paused];
+    img.accessibilityDescription = desc;
     btn.image = img;
     btn.toolTip = desc;
 }

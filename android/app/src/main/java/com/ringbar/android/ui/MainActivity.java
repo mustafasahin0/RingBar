@@ -3,34 +3,46 @@ package com.ringbar.android.ui;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.NotificationManager;
 import android.bluetooth.BluetoothDevice;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.View;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import com.ringbar.android.R;
 import com.ringbar.android.crypto.PairingStore;
+import com.ringbar.android.service.NotificationFilter;
 import com.ringbar.android.service.RingNotificationService;
 import com.ringbar.android.transport.BleTransport;
 import com.ringbar.android.transport.LanTransport;
 import com.ringbar.android.transport.TransportManager;
 import com.ringbar.android.update.UpdateChecker;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -50,6 +62,8 @@ public final class MainActivity extends Activity {
 
     private Switch swCalls;
     private Switch swNotifs;
+    private Switch swAppFilter;
+    private Button btnChooseApps;
     private Switch swBle;
 
     private Button btnPermNotif;
@@ -136,6 +150,8 @@ public final class MainActivity extends Activity {
 
         swCalls = findViewById(R.id.sw_calls);
         swNotifs = findViewById(R.id.sw_notifs);
+        swAppFilter = findViewById(R.id.sw_app_filter);
+        btnChooseApps = findViewById(R.id.btn_choose_apps);
         swBle = findViewById(R.id.sw_ble);
 
         btnPermNotif = findViewById(R.id.btn_perm_notif);
@@ -163,7 +179,21 @@ public final class MainActivity extends Activity {
         swCalls.setOnCheckedChangeListener((btn, checked) -> store.setForwardCallsEnabled(checked));
 
         swNotifs.setChecked(store.isForwardNotificationsEnabled());
-        swNotifs.setOnCheckedChangeListener((btn, checked) -> store.setForwardNotificationsEnabled(checked));
+        swNotifs.setOnCheckedChangeListener((btn, checked) -> {
+            store.setForwardNotificationsEnabled(checked);
+            refreshAppFilterUi();
+        });
+
+        swAppFilter.setChecked(store.isAppFilterEnabled());
+        swAppFilter.setOnCheckedChangeListener((btn, checked) -> {
+            store.setAppFilterEnabled(checked);
+            refreshAppFilterUi();
+            if (checked && store.getAllowedPackagesSnapshot().isEmpty()) {
+                openAppPickerDialog(true);
+            }
+        });
+
+        btnChooseApps.setOnClickListener(v -> openAppPickerDialog(false));
 
         swBle.setChecked(store.isBleFallbackEnabled());
         swBle.setOnCheckedChangeListener((btn, checked) -> store.setBleFallbackEnabled(checked));
@@ -291,7 +321,195 @@ public final class MainActivity extends Activity {
 
     private void refreshUi() {
         refreshStatusCard();
+        refreshAppFilterUi();
         refreshPermissions();
+    }
+
+    private void refreshAppFilterUi() {
+        boolean notifsOn = store.isForwardNotificationsEnabled();
+        boolean filterOn = store.isAppFilterEnabled();
+        int count = store.getAllowedPackagesSnapshot().size();
+
+        swAppFilter.setEnabled(notifsOn);
+        btnChooseApps.setEnabled(notifsOn);
+        btnChooseApps.setAlpha(notifsOn ? 1.0f : 0.45f);
+
+        if (!filterOn) {
+            btnChooseApps.setText("Choose Apps… (All apps)");
+        } else if (count == 0) {
+            btnChooseApps.setText("Choose Apps… (None selected)");
+        } else if (count == 1) {
+            btnChooseApps.setText("Choose Apps… (1 app selected)");
+        } else {
+            btnChooseApps.setText("Choose Apps… (" + count + " apps selected)");
+        }
+    }
+
+    private void openAppPickerDialog(boolean preselectRecommendedIfEmpty) {
+        btnChooseApps.setEnabled(false);
+        btnChooseApps.setText("Loading apps…");
+
+        updateExecutor.execute(() -> {
+            List<NotificationFilter.AppEntry> allApps = loadLaunchableAppsTextOnly();
+            Set<String> draftSelected = store.getAllowedPackagesCopy();
+            if (preselectRecommendedIfEmpty && draftSelected.isEmpty()) {
+                Set<String> rec = NotificationFilter.recommendedPackages();
+                for (NotificationFilter.AppEntry e : allApps) {
+                    if (rec.contains(e.packageName)) {
+                        draftSelected.add(e.packageName);
+                    }
+                }
+            }
+            runOnUiThread(() -> {
+                refreshAppFilterUi();
+                if (!isFinishing() && !isDestroyed()) {
+                    showAppPickerDialog(allApps, draftSelected);
+                }
+            });
+        });
+    }
+
+    private List<NotificationFilter.AppEntry> loadLaunchableAppsTextOnly() {
+        PackageManager pm = getPackageManager();
+        Intent mainIntent = new Intent(Intent.ACTION_MAIN);
+        mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+
+        Map<String, String> byPkg = new HashMap<>();
+        String myPkg = getPackageName();
+        try {
+            List<ResolveInfo> resolved = pm.queryIntentActivities(mainIntent, 0);
+            for (ResolveInfo ri : resolved) {
+                if (ri.activityInfo == null) continue;
+                String pkg = ri.activityInfo.packageName;
+                if (pkg == null || pkg.equals(myPkg) || byPkg.containsKey(pkg)) continue;
+                CharSequence cs = ri.loadLabel(pm);
+                String label = (cs != null && cs.length() > 0) ? cs.toString().trim() : pkg;
+                byPkg.put(pkg, label);
+            }
+        } catch (Exception ignored) {
+        }
+
+        // Preserve any already-allowed package even if it has no launcher icon
+        for (String savedPkg : store.getAllowedPackagesSnapshot()) {
+            if (!byPkg.containsKey(savedPkg)) {
+                String label = savedPkg;
+                try {
+                    CharSequence cs = pm.getApplicationLabel(pm.getApplicationInfo(savedPkg, 0));
+                    if (cs != null && cs.length() > 0) label = cs.toString().trim();
+                } catch (Exception ignored) {
+                }
+                byPkg.put(savedPkg, label);
+            }
+        }
+
+        // Disambiguate duplicate app names with package name only when needed
+        Map<String, Integer> labelCounts = new HashMap<>();
+        for (String label : byPkg.values()) {
+            String key = label.toLowerCase();
+            Integer c = labelCounts.get(key);
+            labelCounts.put(key, c == null ? 1 : c + 1);
+        }
+
+        List<NotificationFilter.AppEntry> result = new ArrayList<>(byPkg.size());
+        for (Map.Entry<String, String> e : byPkg.entrySet()) {
+            String label = e.getValue();
+            Integer c = labelCounts.get(label.toLowerCase());
+            if (c != null && c > 1) {
+                label = label + " (" + e.getKey() + ")";
+            }
+            result.add(new NotificationFilter.AppEntry(label, e.getKey()));
+        }
+        return result;
+    }
+
+    private void showAppPickerDialog(List<NotificationFilter.AppEntry> allApps, Set<String> draftSelected) {
+        float density = getResources().getDisplayMetrics().density;
+        int pad = (int) (16 * density);
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(pad, (int) (8 * density), pad, 0);
+
+        EditText searchBox = new EditText(this);
+        searchBox.setHint("Search apps (e.g. Messages, WhatsApp)…");
+        searchBox.setSingleLine(true);
+        container.addView(searchBox);
+
+        ListView listView = new ListView(this);
+        listView.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, (int) (360 * density));
+        listView.setLayoutParams(lp);
+        container.addView(listView);
+
+        final List<NotificationFilter.AppEntry> visibleApps = new ArrayList<>();
+        final List<String> visibleLabels = new ArrayList<>();
+        final ArrayAdapter<String> adapter = new ArrayAdapter<>(
+                this, android.R.layout.simple_list_item_multiple_choice, visibleLabels);
+        listView.setAdapter(adapter);
+
+        Runnable refreshList = () -> {
+            String q = searchBox.getText() != null ? searchBox.getText().toString() : "";
+            List<NotificationFilter.AppEntry> filtered =
+                    NotificationFilter.filterAndSortApps(allApps, draftSelected, q);
+            visibleApps.clear();
+            visibleApps.addAll(filtered);
+            visibleLabels.clear();
+            for (NotificationFilter.AppEntry e : visibleApps) {
+                visibleLabels.add(e.label);
+            }
+            adapter.notifyDataSetChanged();
+            for (int i = 0; i < visibleApps.size(); i++) {
+                listView.setItemChecked(i, draftSelected.contains(visibleApps.get(i).packageName));
+            }
+        };
+
+        listView.setOnItemClickListener((parent, view, position, id) -> {
+            if (position < 0 || position >= visibleApps.size()) return;
+            String pkg = visibleApps.get(position).packageName;
+            if (listView.isItemChecked(position)) {
+                draftSelected.add(pkg);
+            } else {
+                draftSelected.remove(pkg);
+            }
+        });
+
+        searchBox.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) { refreshList.run(); }
+        });
+
+        refreshList.run();
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Forward Notifications From")
+                .setView(container)
+                .setPositiveButton("Save", (d, which) -> {
+                    store.setAllowedPackages(draftSelected);
+                    store.setAppFilterEnabled(true);
+                    swAppFilter.setChecked(true);
+                    refreshAppFilterUi();
+                    Toast.makeText(this,
+                            draftSelected.isEmpty()
+                                    ? "No apps selected (notifications paused)"
+                                    : ("Forwarding from " + draftSelected.size() + " app(s)"),
+                            Toast.LENGTH_SHORT).show();
+                })
+                .setNeutralButton("Clear All", null)
+                .setNegativeButton("Cancel", null)
+                .create();
+
+        dialog.show();
+        Button clearBtn = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+        if (clearBtn != null) {
+            clearBtn.setOnClickListener(v -> {
+                draftSelected.clear();
+                for (int i = 0; i < visibleApps.size(); i++) {
+                    listView.setItemChecked(i, false);
+                }
+            });
+        }
     }
 
     private void refreshStatusCard() {

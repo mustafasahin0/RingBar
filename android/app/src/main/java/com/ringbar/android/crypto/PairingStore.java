@@ -8,7 +8,10 @@ import android.security.keystore.KeyProperties;
 import java.security.KeyStore;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -32,8 +35,11 @@ public final class PairingStore {
     private static final String K_FWD_CALLS = "fwd_calls";
     private static final String K_FWD_NOTIFS = "fwd_notifs";
     private static final String K_BLE_FALLBACK = "ble_fallback";
+    private static final String K_APP_FILTER_ENABLED = "app_filter_enabled";
+    private static final String K_ALLOWED_PACKAGES = "allowed_packages";
 
     private final SharedPreferences prefs;
+    private volatile Set<String> cachedAllowedPackages;
 
     public static final class PairedMac {
         public final String macId;
@@ -182,6 +188,49 @@ public final class PairingStore {
 
     public void setBleFallbackEnabled(boolean enabled) {
         prefs.edit().putBoolean(K_BLE_FALLBACK, enabled).apply();
+    }
+
+    public boolean isAppFilterEnabled() {
+        return prefs.getBoolean(K_APP_FILTER_ENABLED, false);
+    }
+
+    public void setAppFilterEnabled(boolean enabled) {
+        prefs.edit().putBoolean(K_APP_FILTER_ENABLED, enabled).apply();
+    }
+
+    /**
+     * Zero-allocation read-only snapshot for RingNotificationService hot path.
+     */
+    public Set<String> getAllowedPackagesSnapshot() {
+        Set<String> snap = cachedAllowedPackages;
+        if (snap == null) {
+            synchronized (this) {
+                snap = cachedAllowedPackages;
+                if (snap == null) {
+                    Set<String> raw = prefs.getStringSet(K_ALLOWED_PACKAGES, null);
+                    snap = (raw == null || raw.isEmpty())
+                            ? Collections.emptySet()
+                            : Collections.unmodifiableSet(new HashSet<>(raw));
+                    cachedAllowedPackages = snap;
+                }
+            }
+        }
+        return snap;
+    }
+
+    /**
+     * Returns a mutable defensive copy safe to edit in the UI picker.
+     */
+    public Set<String> getAllowedPackagesCopy() {
+        return new HashSet<>(getAllowedPackagesSnapshot());
+    }
+
+    public synchronized void setAllowedPackages(Set<String> packages) {
+        Set<String> copy = (packages == null || packages.isEmpty())
+                ? Collections.emptySet()
+                : Collections.unmodifiableSet(new HashSet<>(packages));
+        cachedAllowedPackages = copy;
+        prefs.edit().putStringSet(K_ALLOWED_PACKAGES, new HashSet<>(copy)).apply();
     }
 
     private SecretKey getOrCreateMasterKey() throws Exception {

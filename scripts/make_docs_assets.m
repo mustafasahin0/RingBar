@@ -23,8 +23,7 @@ static void drawText(NSString *text, CGPoint pt, CGFloat size, NSFontWeight weig
     [text drawAtPoint:pt withAttributes:attrs];
 }
 
-static void generateIcon(NSString *outPath) {
-    int s = 512;
+static void generateIconAtSize(NSString *outPath, int s) {
     NSBitmapImageRep *rep = [[NSBitmapImageRep alloc]
         initWithBitmapDataPlanes:NULL pixelsWide:s pixelsHigh:s bitsPerSample:8
                  samplesPerPixel:4 hasAlpha:YES isPlanar:NO
@@ -33,8 +32,10 @@ static void generateIcon(NSString *outPath) {
     [NSGraphicsContext saveGraphicsState];
     [NSGraphicsContext setCurrentContext:gctx];
     CGContextRef ctx = gctx.CGContext;
+    CGFloat sc = (CGFloat)s / 512.0;
+    CGContextScaleCTM(ctx, sc, sc);
 
-    CGRect tile = CGRectMake(28, 28, s - 56, s - 56);
+    CGRect tile = CGRectMake(28, 28, 512 - 56, 512 - 56);
     drawRoundedRect(ctx, tile, 112);
     CGContextSaveGState(ctx);
     CGContextClip(ctx);
@@ -44,7 +45,7 @@ static void generateIcon(NSString *outPath) {
         0.05, 0.54, 0.58, 1.0
     };
     CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, NULL, 2);
-    CGContextDrawLinearGradient(ctx, grad, CGPointMake(0, s), CGPointMake(s, 0), 0);
+    CGContextDrawLinearGradient(ctx, grad, CGPointMake(0, 512), CGPointMake(512, 0), 0);
     CGGradientRelease(grad);
     CGColorSpaceRelease(cs);
     CGContextRestoreGState(ctx);
@@ -63,6 +64,21 @@ static void generateIcon(NSString *outPath) {
 
     [NSGraphicsContext restoreGraphicsState];
     saveBitmapPNG(rep, outPath);
+}
+
+static void generateIconset(NSString *iconsetDir) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    [fm createDirectoryAtPath:iconsetDir withIntermediateDirectories:YES attributes:nil error:nil];
+    int baseSizes[] = {16, 32, 128, 256, 512};
+    for (int i = 0; i < 5; i++) {
+        int b = baseSizes[i];
+        NSString *p1 = [iconsetDir stringByAppendingPathComponent:
+                        [NSString stringWithFormat:@"icon_%dx%d.png", b, b]];
+        NSString *p2 = [iconsetDir stringByAppendingPathComponent:
+                        [NSString stringWithFormat:@"icon_%dx%d@2x.png", b, b]];
+        generateIconAtSize(p1, b);
+        generateIconAtSize(p2, b * 2);
+    }
 }
 
 static void generatePreview(NSString *outPath) {
@@ -105,7 +121,7 @@ static void generatePreview(NSString *outPath) {
              [NSColor colorWithWhite:0.65 alpha:1], NO);
 
     // 4 compact stat pills
-    NSArray *vals = @[@"8.5 MB", @"0.0%", @"38 KB", @"Zero"];
+    NSArray *vals = @[@"8.5 MB", @"0.0%", @"42 KB", @"Zero"];
     NSArray *lbls = @[@"macOS RAM", @"Idle CPU", @"Android APK", @"Cloud / Deps"];
     for (int i = 0; i < 4; i++) {
         CGRect card = CGRectMake(78 + i * 168, 176, 152, 92);
@@ -202,8 +218,11 @@ static void generatePreview(NSString *outPath) {
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         if (argc < 3) return 1;
-        generateIcon([NSString stringWithUTF8String:argv[1]]);
+        generateIconAtSize([NSString stringWithUTF8String:argv[1]], 512);
         generatePreview([NSString stringWithUTF8String:argv[2]]);
+        if (argc >= 4) {
+            generateIconset([NSString stringWithUTF8String:argv[3]]);
+        }
     }
     return 0;
 }

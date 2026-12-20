@@ -10,6 +10,7 @@ import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 
 import com.ringbar.android.call.CallStateTracker;
+import com.ringbar.android.crypto.PairingStore;
 import com.ringbar.android.crypto.RingCrypto;
 import com.ringbar.android.transport.TransportManager;
 
@@ -99,6 +100,13 @@ public final class RingNotificationService extends NotificationListenerService {
                             enriched.number, enriched.callerName, now, null);
                 }
             }
+            return;
+        }
+
+        // Early O(1) allowlist check BEFORE ongoing/importance/text/hashing/crypto work
+        PairingStore store = tm.getStore();
+        if (!store.isForwardNotificationsEnabled()
+                || !NotificationFilter.shouldForward(pkg, store.isAppFilterEnabled(), store.getAllowedPackagesSnapshot())) {
             return;
         }
 

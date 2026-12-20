@@ -4,25 +4,25 @@
 
 RingBar is created by Mustafa Sahin (`mustafasahin0`) for people who want instant Android incoming-call banners and notification mirroring on macOS without Electron, cloud accounts, telemetry, background battery drain, or heavy runtimes.
 
-## Measured Resource Benchmarks (v1.0.0)
+## Measured Resource Benchmarks (v1.1.0)
 
 - **macOS Physical Memory (`footprint`)**: 8.5 MB at idle (measured via `vmmap -summary`)
 - **macOS CPU Usage**: 0.0% at idle (measured via `ps`)
-- **macOS App Size**: 158 KB single-arch `arm64` / 401 KB Universal `arm64` + `x86_64` binary in GitHub CI (**153 KB** compressed `.dmg` installer)
-- **Android APK Size**: 38 KB signed release `.apk` (Pure Java + Android Framework APIs + R8 full mode; zero Kotlin stdlib, zero AndroidX/Compose)
+- **macOS App Size**: 158 KB single-arch `arm64` / 401 KB Universal `arm64` + `x86_64` binary in GitHub CI (**1.7 MB** compressed `.dmg` with full Retina `.icns`)
+- **Android APK Size**: 42 KB signed release `.apk` (Pure Java + Android Framework APIs + R8 full mode; zero Kotlin stdlib, zero AndroidX/Compose)
 - **Android Background Design**: Event-driven only — zero polling loops, zero persistent foreground service, zero always-on BLE scanning (Android RAM stays near the OS ART/Zygote baseline)
 
 ## Core Features
 
 - **Live Floating Incoming Call Banner on macOS (Read-Only)**: Non-activating `NSPanel` HUD (`NSVisualEffectView`) appears over regular and fullscreen windows without stealing keyboard focus, showing resolved Contact name, phone number, transport badge (`Wi-Fi` or `Bluetooth`), optional ring chime, and instant auto-dismiss when answered, ended, or missed on your Android phone. Calls are answered or declined on the phone (v1 is notification-only, with a local Dismiss `×` button to hide the Mac banner).
-- **Native macOS Notification Center Alerts**: Android app notifications appear in macOS Notification Center grouped per app, with smart filtering of ongoing/silent system clutter and automatic removal on macOS when dismissed on Android.
+- **Native macOS Notification Center Alerts & Per-App Allowlist**: Android app notifications appear in macOS Notification Center grouped per app, with a zero-bitmap per-app allowlist filtered on Android in O(1) before encryption/networking, ongoing/silent clutter filtering, and automatic removal on macOS when dismissed on Android.
 - **Local Wi-Fi Primary + Automatic Bluetooth LE Fallback**: Uses Bonjour/mDNS (`_ringbar._tcp`) + short-lived on-demand TCP sockets on the same Wi-Fi, automatically falling back to Bluetooth LE GATT when the phone is on cellular or isolated Wi-Fi.
 - **End-to-End Local Encryption**: Ephemeral P-256 ECDH + RFC 5869 HKDF-SHA256 + 6-digit SAS pairing confirmation + Encrypt-then-MAC (`AES-256-CTR` + 128-bit `HMAC-SHA256`), replay window check, and failover deduplication. Zero cloud servers or accounts.
 - **Zero-Bloat Update Checker**: Out-of-process `/usr/bin/curl -sI` strict-HTTPS redirect check on macOS (never loads `CFNetwork` into RAM) and `HEAD`-only `HttpURLConnection` check on Android against GitHub Releases.
 
 ## Installation & Links
 
-- **Version**: 1.0.0
+- **Version**: 1.1.0
 - **Platforms**: macOS 13.0+ (Apple Silicon & Intel Universal) and Android 8.0+ (API 26–35+)
 - **Price & License**: Free, MIT License
 - **Website & Interactive Demo**: https://mustafasahin0.github.io/RingBar/
