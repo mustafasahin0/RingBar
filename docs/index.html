@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RingBar — Ultra-Lightweight Android Calls &amp; Notifications on macOS (8.5 MB RAM, 0% CPU)</title>
+  <meta name="description" content="Free, open-source native macOS menu bar app (Pure Objective-C) and Android companion app (Pure Java, 38 KB APK). Live Caller ID HUD and notification mirroring over encrypted Local Wi-Fi + Bluetooth LE fallback. 8.5 MB RAM, 0.0% idle CPU." />
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="https://mustafasahin0.github.io/RingBar/" />
+  <link rel="alternate" type="text/plain" href="llms.txt" title="LLM-friendly documentation" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="RingBar" />
+  <meta property="og:url" content="https://mustafasahin0.github.io/RingBar/" />
+  <meta property="og:title" content="RingBar — Android Calls &amp; Notifications on macOS" />
+  <meta property="og:description" content="Pure Objective-C macOS menu bar app (8.5 MB RAM, 0.0% CPU) + Pure Java Android app (38 KB APK). Encrypted Local Wi-Fi + automatic Bluetooth LE fallback." />
+  <meta property="og:image" content="https://mustafasahin0.github.io/RingBar/preview.png" />
+  <meta property="og:image:width" content="1520" />
+  <meta property="og:image:height" content="632" />
+  <meta property="og:image:alt" content="RingBar macOS floating incoming call HUD and mirrored Android notification preview" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="RingBar — Android Calls &amp; Notifications on macOS" />
+  <meta name="twitter:description" content="8.5 MB RAM · 0.0% Idle CPU · 38 KB Android APK · Encrypted Wi-Fi + BLE fallback · Zero cloud servers." />
+  <meta name="twitter:image" content="https://mustafasahin0.github.io/RingBar/preview.png" />
+  <link rel="icon" type="image/png" href="icon.png" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "RingBar",
+    "description": "Free, MIT open-source native macOS menu bar app (Pure Objective-C) and Pure Java Android companion app (38 KB APK) for real-time incoming Caller ID and notification mirroring over encrypted Local Wi-Fi with automatic Bluetooth LE fallback.",
+    "url": "https://mustafasahin0.github.io/RingBar/",
+    "downloadUrl": "https://github.com/mustafasahin0/RingBar/releases/latest",
+    "codeRepository": "https://github.com/mustafasahin0/RingBar",
+    "softwareVersion": "1.0.0",
+    "operatingSystem": "macOS 13.0+ (Apple Silicon & Intel) and Android 8.0+",
+    "applicationCategory": "UtilitiesApplication",
+    "isAccessibleForFree": true,
+    "license": "https://opensource.org/licenses/MIT",
+    "image": "https://mustafasahin0.github.io/RingBar/icon.png",
+    "screenshot": "https://mustafasahin0.github.io/RingBar/preview.png",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    },
+    "author": {
+      "@type": "Person",
+      "name": "Mustafa Sahin",
+      "url": "https://github.com/mustafasahin0"
+    }
+  }
+  </script>
+  <style>
+    :root {
+      --bg: #0b0c0f;
+      --surface: #15171c;
+      --surface-2: #1c1f26;
+      --border: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(255, 255, 255, 0.17);
+      --text: #f3f4f6;
+      --muted: #9398a3;
+      --accent: #22c976;
+      --accent-soft: rgba(34, 201, 118, 0.14);
+      --accent-border: rgba(34, 201, 118, 0.42);
+      --blue: #0a84ff;
+      --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: var(--sans);
+      background:
+        radial-gradient(640px 380px at 50% -60px, rgba(34, 201, 118, 0.14), transparent 72%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+    }
+
+    a { color: inherit; text-decoration: none; }
+
+    .wrap {
+      max-width: 840px;
+      margin: 0 auto;
+      padding: 40px 24px 88px;
+    }
+
+    nav {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 60px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 16px;
+      letter-spacing: -0.01em;
+    }
+    .brand img {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+    }
+    .nav-links {
+      display: flex;
+      gap: 20px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    .nav-links a:hover { color: var(--text); }
+
+    /* Hero */
+    .hero {
+      text-align: center;
+      margin-bottom: 44px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-family: var(--mono);
+      color: #82e8b3;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      border-radius: 999px;
+      padding: 4px 12px;
+      margin-bottom: 20px;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 8px var(--accent);
+    }
+    h1 {
+      font-size: clamp(32px, 5vw, 48px);
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.12;
+      margin-bottom: 16px;
+    }
+    .subtitle {
+      max-width: 600px;
+      margin: 0 auto 28px;
+      font-size: 16.5px;
+      color: var(--muted);
+    }
+    .cta-row {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      height: 44px;
+      padding: 0 20px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 600;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
+      color: var(--text);
+      cursor: pointer;
+      transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+    .btn:hover { transform: translateY(-1px); border-color: rgba(255,255,255,0.28); }
+    .btn-primary {
+      background: var(--accent);
+      color: #062113;
+      border-color: transparent;
+    }
+    .btn-primary:hover { background: #2ad882; border-color: transparent; }
+    .cta-meta {
+      font-size: 12px;
+      color: var(--muted);
+      font-family: var(--mono);
+    }
+
+    /* Interactive Demo Window */
+    .demo-shell {
+      background: linear-gradient(180deg, #171a22 0%, #101217 100%);
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      overflow: hidden;
+      margin-bottom: 44px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+    }
+    .mac-menubar {
+      height: 30px;
+      background: rgba(24, 26, 33, 0.94);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: rgba(255, 255, 255, 0.84);
+      user-select: none;
+    }
+    .mac-menubar-right {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      font-family: var(--sans);
+    }
+    .mb-icon {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: rgba(34, 201, 118, 0.16);
+      color: #6ef0ad;
+      font-weight: 600;
+    }
+    .demo-stage {
+      position: relative;
+      min-height: 220px;
+      padding: 22px 24px 24px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 20px;
+    }
+    .demo-top-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      flex-wrap: wrap;
+      gap: 16px;
+    }
+    .demo-controls {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .demo-label {
+      font-size: 11.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .demo-btns {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .sim-btn {
+      font-family: var(--sans);
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 7px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text);
+      cursor: pointer;
+    }
+    .sim-btn:hover { background: rgba(255, 255, 255, 0.11); }
+
+    /* Floating macOS Call HUD & Notification Mock */
+    .hud-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      width: 348px;
+      max-width: 100%;
+    }
+    .call-hud {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 14px 16px;
+      border-radius: 18px;
+      background: rgba(31, 34, 42, 0.92);
+      border: 1px solid var(--accent-border);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+      transition: opacity 0.22s ease, transform 0.22s ease;
+    }
+    .call-hud.hidden {
+      opacity: 0;
+      transform: translateY(-10px);
+      pointer-events: none;
+      display: none;
+    }
+    .call-badge {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      background: var(--accent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+      flex-shrink: 0;
+      animation: pulse 1.3s ease-in-out infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.65; transform: scale(0.95); }
+    }
+    .call-info { flex: 1; min-width: 0; }
+    .call-name {
+      font-size: 15px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .call-sub {
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .hud-close {
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      font-size: 18px;
+      cursor: pointer;
+      padding: 2px 6px;
+    }
+    .hud-close:hover { color: #fff; }
+
+    .notif-card {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 16px;
+      background: rgba(28, 31, 38, 0.94);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    }
+    .notif-card.hidden { display: none; }
+    .notif-ico {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      flex-shrink: 0;
+    }
+    .notif-app { font-size: 11px; color: var(--muted); font-weight: 600; }
+    .notif-title { font-size: 13.5px; font-weight: 600; }
+    .notif-body { font-size: 12.5px; color: rgba(243, 244, 246, 0.8); }
+
+    .demo-foot {
+      font-size: 12px;
+      font-family: var(--mono);
+      color: var(--muted);
+      border-top: 1px solid rgba(255, 255, 255, 0.06);
+      padding-top: 12px;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    /* Stats Grid */
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      margin-bottom: 52px;
+    }
+    .stat-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 14px;
+      text-align: center;
+    }
+    .stat-val {
+      font-size: 23px;
+      font-weight: 700;
+      font-family: var(--mono);
+      letter-spacing: -0.02em;
+      margin-bottom: 4px;
+      color: #fff;
+    }
+    .stat-lbl { font-size: 12px; color: var(--muted); }
+
+    /* Sections */
+    .section-title {
+      font-size: 12.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.09em;
+      color: var(--muted);
+      margin-bottom: 16px;
+      font-weight: 600;
+    }
+    .features {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+      margin-bottom: 52px;
+    }
+    .feat {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+    }
+    .feat h3 {
+      font-size: 15px;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+    .feat p {
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+
+    /* Setup Steps */
+    .steps {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px 24px;
+      margin-bottom: 52px;
+    }
+    .step-item {
+      display: flex;
+      gap: 14px;
+      padding: 10px 0;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .step-item:last-child { border-bottom: none; padding-bottom: 0; }
+    .step-item:first-child { padding-top: 0; }
+    .step-num {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      color: #82e8b3;
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-top: 2px;
+    }
+    .step-body h4 { font-size: 14.5px; font-weight: 600; margin-bottom: 3px; }
+    .step-body p { font-size: 13.5px; color: var(--muted); }
+    code {
+      font-family: var(--mono);
+      font-size: 12px;
+      background: rgba(255, 255, 255, 0.07);
+      padding: 2px 6px;
+      border-radius: 5px;
+      color: #d6f7e5;
+    }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding-top: 24px;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    footer a:hover { color: var(--text); }
+
+    @media (max-width: 720px) {
+      .stats { grid-template-columns: repeat(2, 1fr); }
+      .features { grid-template-columns: 1fr; }
+      .hud-stack { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <nav>
+      <a class="brand" href="./">
+        <img src="icon.png" alt="RingBar icon" />
+        <span>RingBar</span>
+      </a>
+      <div class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#setup">Setup</a>
+        <a href="https://github.com/mustafasahin0/RingBar/releases/latest">Releases</a>
+        <a href="https://github.com/mustafasahin0/RingBar">GitHub</a>
+      </div>
+    </nav>
+
+    <section class="hero">
+      <div class="pill"><span class="dot"></span> v1.0.0 · Pure Objective-C + Pure Java · MIT Open Source</div>
+      <h1>Android calls &amp; notifications on macOS — without the bloat.</h1>
+      <p class="subtitle">
+        See who is calling your Android phone in a non-intrusive floating macOS HUD and mirror app notifications natively over encrypted Local Wi-Fi with automatic Bluetooth LE fallback.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://github.com/mustafasahin0/RingBar/releases/latest">Download macOS (.dmg · 152 KB)</a>
+        <a class="btn" href="https://github.com/mustafasahin0/RingBar/releases/latest">Download Android (.apk · 38 KB)</a>
+      </div>
+      <div class="cta-meta">macOS 13+ (Apple Silicon &amp; Intel) · Android 8.0+ · Zero cloud servers · Zero accounts</div>
+    </section>
+
+    <section class="demo-shell" aria-label="Interactive macOS Preview">
+      <div class="mac-menubar">
+        <span><strong>RingBar</strong> &nbsp; File &nbsp; Edit &nbsp; View</span>
+        <div class="mac-menubar-right">
+          <span class="mb-icon" id="mb-status">● Pixel · Wi-Fi</span>
+          <span>10:42 PM</span>
+        </div>
+      </div>
+      <div class="demo-stage">
+        <div class="demo-top-row">
+          <div class="demo-controls">
+            <div class="demo-label">Interactive Preview</div>
+            <div class="demo-btns">
+              <button class="sim-btn" id="btn-call-wifi">📞 Incoming Call (Wi-Fi)</button>
+              <button class="sim-btn" id="btn-call-ble">🔵 Incoming Call (Bluetooth)</button>
+              <button class="sim-btn" id="btn-call-end">✓ Answer / End Call</button>
+              <button class="sim-btn" id="btn-notif">💬 Mirror App Alert</button>
+            </div>
+          </div>
+
+          <div class="hud-stack">
+            <div class="call-hud" id="call-hud">
+              <div class="call-badge">📞</div>
+              <div class="call-info">
+                <div class="call-name" id="hud-name">Alice Smith</div>
+                <div class="call-sub" id="hud-sub">+1 (555) 019-2834 · Incoming (Wi-Fi)</div>
+              </div>
+              <button class="hud-close" id="hud-close" aria-label="Dismiss">×</button>
+            </div>
+
+            <div class="notif-card" id="notif-card">
+              <img class="notif-ico" src="icon.png" alt="RingBar" />
+              <div>
+                <div class="notif-app" id="notif-app">Messages · now</div>
+                <div class="notif-title" id="notif-title">Alex Rivera</div>
+                <div class="notif-body" id="notif-body">Running 5 mins late — see you at the coffee shop!</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="demo-foot">
+          <span>🔒 P-256 ECDH · HKDF-SHA256 · AES-256-CTR + HMAC-SHA256</span>
+          <span>Never steals focus · Auto-dismisses on answer</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="stats" aria-label="Measured Benchmarks">
+      <div class="stat-card">
+        <div class="stat-val">8.5 MB</div>
+        <div class="stat-lbl">macOS Physical RAM</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-val">0.0%</div>
+        <div class="stat-lbl">Idle CPU (Mac &amp; Android)</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-val">38 KB</div>
+        <div class="stat-lbl">Signed Android APK</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-val">Zero</div>
+        <div class="stat-lbl">Cloud / Third-Party Libs</div>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="section-title">Engineered for Efficiency</div>
+      <div class="features">
+        <div class="feat">
+          <h3>Floating Live Call HUD</h3>
+          <p>Non-activating <code>NSPanel</code> stays visible over fullscreen apps without stealing keyboard focus, resolves your Android Contact name, and frees its memory completely the moment you answer or decline.</p>
+        </div>
+        <div class="feat">
+          <h3>Native macOS Notifications</h3>
+          <p>Android notifications land directly in macOS Notification Center grouped per app, skip ongoing/silent clutter, and clear automatically on your Mac when dismissed on Android.</p>
+        </div>
+        <div class="feat">
+          <h3>Wi-Fi Primary + Bluetooth LE Fallback</h3>
+          <p>Instant encrypted delivery over Local Wi-Fi (Bonjour <code>_ringbar._tcp</code>). Switch to cellular or isolated Wi-Fi and RingBar seamlessly falls back to BLE GATT with zero idle scanning.</p>
+        </div>
+        <div class="feat">
+          <h3>Pure Objective-C + Pure Java</h3>
+          <p>No Electron, no SwiftUI, no Kotlin stdlib, no AndroidX, no Compose, and no <code>CFNetwork</code> loaded into macOS RAM. Even the GitHub update check runs out-of-process via <code>/usr/bin/curl</code>.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="setup">
+      <div class="section-title">Quick Setup</div>
+      <div class="steps">
+        <div class="step-item">
+          <div class="step-num">1</div>
+          <div class="step-body">
+            <h4>Install RingBar on macOS</h4>
+            <p>Download <code>RingBar-1.0.0-universal.dmg</code> from GitHub Releases, drag <code>RingBar.app</code> into <code>/Applications</code>, launch it, and allow Notifications (Banners), Local Network, and Bluetooth.</p>
+          </div>
+        </div>
+        <div class="step-item">
+          <div class="step-num">2</div>
+          <div class="step-body">
+            <h4>Install the 38 KB APK on Android</h4>
+            <p>Install <code>RingBar-1.0.0.apk</code> and tap through the 5-item Setup Checklist (Notification Access, Phone &amp; Call Log, Contacts, Bluetooth, and Unrestricted Battery).</p>
+          </div>
+        </div>
+        <div class="step-item">
+          <div class="step-num">3</div>
+          <div class="step-body">
+            <h4>Pair Once with 6-Digit Code</h4>
+            <p>On Mac click <strong>Pair Android Phone…</strong>, tap <strong>Scan for Nearby Macs</strong> on Android, verify the 6-digit code matches on both screens, and click <strong>Approve &amp; Pair</strong>. Both Wi-Fi and Bluetooth fallback work automatically.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <span>MIT License · Built by <a href="https://github.com/mustafasahin0">Mustafa Sahin</a></span>
+      <span>
+        <a href="https://github.com/mustafasahin0/RingBar">Source</a> ·
+        <a href="https://github.com/mustafasahin0/RingBar/releases/latest">Releases</a> ·
+        <a href="https://mustafasahin0.github.io/BasicTimer/">BasicTimer</a> ·
+        <a href="llms.txt">llms.txt</a>
+      </span>
+    </footer>
+  </div>
+
+  <script>
+    const hud = document.getElementById('call-hud');
+    const hudName = document.getElementById('hud-name');
+    const hudSub = document.getElementById('hud-sub');
+    const mbStatus = document.getElementById('mb-status');
+    const notifCard = document.getElementById('notif-card');
+    const notifApp = document.getElementById('notif-app');
+    const notifTitle = document.getElementById('notif-title');
+    const notifBody = document.getElementById('notif-body');
+
+    const sampleNotifs = [
+      { app: 'WhatsApp · now', title: 'Sarah', body: 'Just landed! Heading to baggage claim.' },
+      { app: 'Slack · now', title: '#engineering', body: 'Release v1.0.0 checks are all green!' },
+      { app: 'Messages · now', title: 'Alex Rivera', body: 'Running 5 mins late — see you at the coffee shop!' }
+    ];
+    let notifIdx = 0;
+
+    document.getElementById('btn-call-wifi').addEventListener('click', () => {
+      hudName.textContent = 'Alice Smith';
+      hudSub.textContent = '+1 (555) 019-2834 · Incoming (Wi-Fi)';
+      hud.classList.remove('hidden');
+      mbStatus.textContent = '📞 Incoming · Wi-Fi';
+    });
+
+    document.getElementById('btn-call-ble').addEventListener('click', () => {
+      hudName.textContent = 'Mom';
+      hudSub.textContent = '+1 (555) 839-1024 · Incoming (Bluetooth)';
+      hud.classList.remove('hidden');
+      mbStatus.textContent = '📞 Incoming · Bluetooth';
+    });
+
+    const hideCall = () => {
+      hud.classList.add('hidden');
+      mbStatus.textContent = '● Pixel · Wi-Fi';
+    };
+    document.getElementById('btn-call-end').addEventListener('click', hideCall);
+    document.getElementById('hud-close').addEventListener('click', hideCall);
+
+    document.getElementById('btn-notif').addEventListener('click', () => {
+      const n = sampleNotifs[notifIdx++ % sampleNotifs.length];
+      notifApp.textContent = n.app;
+      notifTitle.textContent = n.title;
+      notifBody.textContent = n.body;
+      notifCard.classList.remove('hidden');
+    });
+  </script>
+</body>
+</html>

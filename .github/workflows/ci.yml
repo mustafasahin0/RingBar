@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build macOS Universal Binary & Verify Guardrails
+        run: |
+          set -euo pipefail
+          ./scripts/build-macos.sh --universal
+          file dist/RingBar.app/Contents/MacOS/RingBar
+          codesign --verify --deep --strict dist/RingBar.app
+          SIZE=$(stat -f%z dist/RingBar.app/Contents/MacOS/RingBar)
+          echo "Universal binary size: ${SIZE} bytes"
+          if [ "$SIZE" -gt 389120 ]; then
+            echo "ERROR: Universal binary exceeded 380 KB guardrail (${SIZE} bytes)"
+            exit 1
+          fi
+          LIBS=$(otool -L dist/RingBar.app/Contents/MacOS/RingBar | grep -E '^\t' | awk '{print $1}' | sort -u)
+          echo "$LIBS"
+          ALLOWED='^(/System/Library/Frameworks/(AppKit|CoreBluetooth|CoreFoundation|Foundation|Network|QuartzCore|Security|ServiceManagement|UserNotifications)\.framework/|/usr/lib/(libobjc\.A|libSystem\.B)\.dylib)'
+          UNEXPECTED=$(echo "$LIBS" | grep -vE "$ALLOWED" || true)
+          if [ -n "$UNEXPECTED" ]; then
+            echo "ERROR: Unexpected linked library detected (memory bloat guardrail):"
+            echo "$UNEXPECTED"
+            exit 1
+          fi
+          echo "OK: Zero bloat frameworks (no CFNetwork, no Swift, no SwiftUI)."
+
+      - name: Run macOS Unit & Loopback TCP Tests
+        run: make -C macos test
+
+      - name: Ensure Android SDK 35 Installed
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+          SDKMAN="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -d "$SDK/platforms/android-35" ] || [ ! -d "$SDK/build-tools/35.0.0" ]; then
+            yes | "$SDKMAN" --sdk_root="$SDK" --licenses >/dev/null 2>&1 || true
+            "$SDKMAN" --sdk_root="$SDK" "platforms;android-35" "build-tools;35.0.0"
+          fi
+
+      - name: Build & Test Pure Java Android APK (Size <= 100 KB Guardrail)
+        run: |
+          set -euo pipefail
+          chmod +x android/gradlew
+          ./scripts/build-android.sh
+          APK_SIZE=$(stat -f%z dist/RingBar.apk)
+          echo "Android APK size: ${APK_SIZE} bytes"
+          if [ "$APK_SIZE" -gt 102400 ]; then
+            echo "ERROR: Android APK exceeded 100 KB guardrail (${APK_SIZE} bytes)"
+            exit 1
+          fi
+          echo "OK: Android APK within 100 KB guardrail."
+
+      - name: Run Live Cross-Runtime Objective-C <-> Java Interop Test
+        run: ./scripts/verify-interop.sh

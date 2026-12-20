@@ -1,0 +1,31 @@
+# RingBar
+
+> Free, MIT open-source, ultra-lightweight native macOS menu bar app (Pure Objective-C + C) and native Android companion app (Pure Java) that mirror incoming phone calls with live Caller ID and Android app notifications to macOS over encrypted Local Wi-Fi with automatic Bluetooth LE fallback.
+
+RingBar is created by Mustafa Sahin (`mustafasahin0`) for people who want instant Android incoming-call banners and notification mirroring on macOS without Electron, cloud accounts, telemetry, background battery drain, or heavy runtimes.
+
+## Measured Resource Benchmarks (v1.0.0)
+
+- **macOS Physical Memory (`footprint`)**: 8.5 MB at idle
+- **macOS CPU Usage**: 0.0% at idle
+- **macOS App Size**: 351 KB Universal `arm64` + `x86_64` binary (152 KB compressed `.dmg` installer)
+- **Android APK Size**: 38 KB signed release `.apk` (Pure Java + Android Framework APIs + R8 full mode; zero Kotlin stdlib, zero AndroidX/Compose)
+- **Android Background Overhead**: ~0.0% idle CPU, zero polling loops, zero persistent foreground service, zero always-on BLE scanning
+
+## Core Features
+
+- **Live Floating Incoming Call Banner on macOS**: Non-activating `NSPanel` HUD (`NSVisualEffectView`) appears over regular and fullscreen windows without stealing keyboard focus, showing resolved Contact name, phone number, transport badge (`Wi-Fi` or `Bluetooth`), optional ring chime, and instant auto-dismiss when answered, ended, or missed.
+- **Native macOS Notification Center Alerts**: Android app notifications appear in macOS Notification Center grouped per app, with smart filtering of ongoing/silent system clutter and automatic removal on macOS when dismissed on Android.
+- **Local Wi-Fi Primary + Automatic Bluetooth LE Fallback**: Uses Bonjour/mDNS (`_ringbar._tcp`) + short-lived on-demand TCP sockets on the same Wi-Fi, automatically falling back to Bluetooth LE GATT when the phone is on cellular or isolated Wi-Fi.
+- **End-to-End Local Encryption**: Ephemeral P-256 ECDH + RFC 5869 HKDF-SHA256 + 6-digit SAS pairing confirmation + Encrypt-then-MAC (`AES-256-CTR` + 128-bit `HMAC-SHA256`), replay window check, and failover deduplication. Zero cloud servers or accounts.
+- **Zero-Bloat Update Checker**: Out-of-process `/usr/bin/curl -sI` strict-HTTPS redirect check on macOS (never loads `CFNetwork` into RAM) and `HEAD`-only `HttpURLConnection` check on Android against GitHub Releases.
+
+## Installation & Links
+
+- **Version**: 1.0.0
+- **Platforms**: macOS 13.0+ (Apple Silicon & Intel Universal) and Android 8.0+ (API 26–35+)
+- **Price & License**: Free, MIT License
+- **Website & Interactive Demo**: https://mustafasahin0.github.io/RingBar/
+- **GitHub Repository**: https://github.com/mustafasahin0/RingBar
+- **Latest Release (macOS DMG & Android APK)**: https://github.com/mustafasahin0/RingBar/releases/latest
+- **Protocol Specification**: https://github.com/mustafasahin0/RingBar/blob/main/protocol/SPEC.md

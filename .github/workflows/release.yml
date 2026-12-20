@@ -1,0 +1,128 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Verify Tag Matches macOS & Android Versions
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
+          MAC_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" macos/Resources/Info.plist)
+          AND_VER=$(grep -E 'versionName[[:space:]]+"[^"]+"' android/app/build.gradle | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ "$MAC_VER" != "$VER" ]; then
+            echo "ERROR: Tag ${TAG} does not match macos/Resources/Info.plist (${MAC_VER})"
+            exit 1
+          fi
+          if [ "$AND_VER" != "$VER" ]; then
+            echo "ERROR: Tag ${TAG} does not match android/app/build.gradle (${AND_VER})"
+            exit 1
+          fi
+          echo "OK: Tag ${TAG} matches both macOS (${MAC_VER}) and Android (${AND_VER})."
+
+      - name: Build macOS Universal DMG, Test & Verify Guardrails
+        run: |
+          set -euo pipefail
+          ./scripts/build-macos.sh --universal --dmg
+          make -C macos test
+          codesign --verify --deep --strict dist/RingBar.app
+          SIZE=$(stat -f%z dist/RingBar.app/Contents/MacOS/RingBar)
+          if [ "$SIZE" -gt 389120 ]; then
+            echo "ERROR: Universal binary exceeded 380 KB guardrail (${SIZE} bytes)"
+            exit 1
+          fi
+          LIBS=$(otool -L dist/RingBar.app/Contents/MacOS/RingBar | grep -E '^\t' | awk '{print $1}' | sort -u)
+          ALLOWED='^(/System/Library/Frameworks/(AppKit|CoreBluetooth|CoreFoundation|Foundation|Network|QuartzCore|Security|ServiceManagement|UserNotifications)\.framework/|/usr/lib/(libobjc\.A|libSystem\.B)\.dylib)'
+          UNEXPECTED=$(echo "$LIBS" | grep -vE "$ALLOWED" || true)
+          if [ -n "$UNEXPECTED" ]; then
+            echo "ERROR: Unexpected linked library detected:"
+            echo "$UNEXPECTED"
+            exit 1
+          fi
+
+      - name: Ensure Android SDK 35 Installed
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+          SDKMAN="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -d "$SDK/platforms/android-35" ] || [ ! -d "$SDK/build-tools/35.0.0" ]; then
+            yes | "$SDKMAN" --sdk_root="$SDK" --licenses >/dev/null 2>&1 || true
+            "$SDKMAN" --sdk_root="$SDK" "platforms;android-35" "build-tools;35.0.0"
+          fi
+
+      - name: Configure Optional Persistent Android Signing Key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/ringbar-ci-release.keystore
+            cat > android/keystore.properties <<EOF
+          storeFile=ringbar-ci-release.keystore
+          storePassword=${ANDROID_KEYSTORE_PASSWORD}
+          keyAlias=${ANDROID_KEY_ALIAS}
+          keyPassword=${ANDROID_KEY_PASSWORD}
+          EOF
+            echo "Configured persistent Android release keystore from secrets."
+          else
+            echo "Note: ANDROID_KEYSTORE_BASE64 secret not set; falling back to generated release keystore."
+          fi
+
+      - name: Build Pure Java Android Release APK & Verify Interop
+        run: |
+          set -euo pipefail
+          VER="${GITHUB_REF_NAME#v}"
+          chmod +x android/gradlew
+          ./scripts/build-android.sh
+          APK_SIZE=$(stat -f%z dist/RingBar.apk)
+          if [ "$APK_SIZE" -gt 102400 ]; then
+            echo "ERROR: Android APK exceeded 100 KB guardrail (${APK_SIZE} bytes)"
+            exit 1
+          fi
+          cp dist/RingBar.apk "dist/RingBar-${VER}.apk"
+          ./scripts/verify-interop.sh
+
+      - name: Generate SHA256SUMS
+        run: |
+          set -euo pipefail
+          VER="${GITHUB_REF_NAME#v}"
+          (cd dist && shasum -a 256 "RingBar-${VER}-universal.dmg" "RingBar-${VER}.apk" > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Publish GitHub Release Assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
+          DMG="dist/RingBar-${VER}-universal.dmg"
+          APK="dist/RingBar-${VER}.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$DMG" "$APK" dist/SHA256SUMS.txt --clobber
+          else
+            gh release create "$TAG" "$DMG" "$APK" dist/SHA256SUMS.txt \
+              --title "RingBar ${TAG}" \
+              --generate-notes
+          fi

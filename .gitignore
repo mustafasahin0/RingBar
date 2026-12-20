@@ -1,0 +1,17 @@
+# Build outputs
+dist/
+macos/build/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+
+# Local signing keystores & secrets
+*.keystore
+*.jks
+keystore.properties
+
+# OS / IDE files
+.DS_Store
+.idea/
+*.iml
