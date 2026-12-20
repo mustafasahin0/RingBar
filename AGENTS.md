@@ -21,20 +21,6 @@ Every change MUST preserve RingBar's zero-bloat architecture (enforced in `.gith
 
 ---
 
-## Repository Map
-
-- `protocol/SPEC.md` & `protocol/test-vectors.json` — Canonical wire/crypto spec (P-256 ECDH, RFC 5869 HKDF-SHA256, 6-digit SAS, AES-256-CTR + 128-bit HMAC-SHA256, TCP framing, BLE chunking) and independent cross-runtime vectors.
-- `macos/src/` — `RBCrypto`, `RBProtocol`, `RBStore`, `RBEventRouter`, `RBLanServer`, `RBBleServer`, `RBCallBanner`, `RBNotifier`, `RBPairingWindow`, `RBStatusBar`, `RBUpdater`, `RBAppDelegate`, `main.m`.
-- `macos/tests/test_ringbar.m` — Unit, vector, port fallback, OTP extraction, and loopback TCP tests.
-- `macos/Resources/` — `Info.plist`, official Apple `iconutil` `AppIcon.icns`.
-- `android/app/src/main/java/com/ringbar/android/` — `crypto/` (`RingCrypto`, `PairingStore`), `protocol/` (`Protocol`), `transport/` (`LanTransport`, `BleTransport`, `TransportManager`), `call/` (`CallStateTracker`, `CallStateReceiver`), `service/` (`NotificationFilter`, `RingNotificationService`), `update/` (`UpdateChecker`), `ui/` (`MainActivity`).
-- `android/app/src/test/java/com/ringbar/android/ProtocolAndCallTests.java` — JVM unit & shared vector tests.
-- `scripts/` — `build-macos.sh`, `build-android.sh`, `verify-interop.sh`, `setup-android-env.sh`, `make_docs_assets.m`.
-- `docs/` — GitHub Pages site (`index.html`, `llms.txt`, `icon.png`, `preview.png`, `robots.txt`, `sitemap.xml`).
-- `CHANGELOG.md` — Source of truth for GitHub Release notes (auto-extracted by `.github/workflows/release.yml`).
-
----
-
 ## Runtime Pitfalls (Do Not Regress)
 
 1. **Never use `NSSound` on macOS**: Calling `[NSSound soundNamed:]` dynamically `dlopen`s `CoreAudio.component`, AudioUnits, and HAL threads permanently into RingBar's process (~10–15 MB dirty RAM). Always play system sounds out-of-process via `posix_spawn("/usr/bin/afplay", ...)` in `RBCallBanner.m`, using `waitid(WEXITED | WNOWAIT)` before clearing `_activeSoundPid` and reaping via `waitpid` (zero zombies, zero PID-reuse race).
