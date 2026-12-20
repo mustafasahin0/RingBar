@@ -530,7 +530,6 @@
             <div class="demo-btns">
               <button class="sim-btn" id="btn-call-wifi">📞 Phone Ringing (Wi-Fi)</button>
               <button class="sim-btn" id="btn-call-ble">🔵 Phone Ringing (Bluetooth)</button>
-              <button class="sim-btn" id="btn-call-end">📱 Answered / Ended on Phone</button>
               <button class="sim-btn" id="btn-notif">💬 App Notification on Phone</button>
             </div>
           </div>
@@ -680,7 +679,6 @@
       mbStatus.textContent = '📞';
       mbStatus.style.background = 'rgba(255, 255, 255, 0.08)';
     };
-    document.getElementById('btn-call-end').addEventListener('click', hideCall);
     document.getElementById('hud-close').addEventListener('click', hideCall);
 
     document.getElementById('btn-notif').addEventListener('click', () => {
