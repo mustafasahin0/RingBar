@@ -87,6 +87,8 @@ int main(int argc, const char *argv[]) {
         while (del.receivedEvents < 4 && [deadline timeIntervalSinceNow] > 0) {
             [[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
         }
+        // Let the LAN queue finish flushing the final encrypted ACK before tearing down the listener
+        [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.25]];
         [server stop];
         return (del.receivedEvents == 4) ? 0 : 1;
     }
