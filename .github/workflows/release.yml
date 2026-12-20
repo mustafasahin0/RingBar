@@ -14,6 +14,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -119,10 +121,40 @@ jobs:
           VER="${TAG#v}"
           DMG="dist/RingBar-${VER}-universal.dmg"
           APK="dist/RingBar-${VER}.apk"
+          NOTES_FILE="dist/RELEASE_NOTES.md"
+
+          # Extract matching section from CHANGELOG.md if available; otherwise fall back to commit log
+          awk -v ver="$VER" '
+            $0 ~ "^## \\[" ver "\\]" { in_sec=1; next }
+            in_sec && /^## \[/ { exit }
+            in_sec { print }
+          ' CHANGELOG.md > "$NOTES_FILE" 2>/dev/null || true
+
+          if [ ! -s "$NOTES_FILE" ]; then
+            PREV_TAG=$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)
+            {
+              echo "## What's Changed"
+              echo ""
+              if [ -n "$PREV_TAG" ]; then
+                git log "${PREV_TAG}..${TAG}" --pretty=format:"- %s (%h)"
+              else
+                git log "${TAG}" --pretty=format:"- %s (%h)"
+              fi
+              echo ""
+            } > "$NOTES_FILE"
+          fi
+
+          PREV_TAG=$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)
+          if [ -n "$PREV_TAG" ]; then
+            echo "" >> "$NOTES_FILE"
+            echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${TAG}" >> "$NOTES_FILE"
+          fi
+
           if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file "$NOTES_FILE"
             gh release upload "$TAG" "$DMG" "$APK" dist/SHA256SUMS.txt --clobber
           else
             gh release create "$TAG" "$DMG" "$APK" dist/SHA256SUMS.txt \
               --title "RingBar ${TAG}" \
-              --generate-notes
+              --notes-file "$NOTES_FILE"
           fi
